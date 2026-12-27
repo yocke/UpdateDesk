@@ -1,7 +1,7 @@
 UpdateDesk
 ==========
 
-Version 1.0.5. The window title shows the same number. Change VERSION at the
+Version 1.0.6. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 On startup, UpdateDesk checks GitHub for a newer release and offers to
 download and install it. A public repository needs no token. If GitHub hides
@@ -17,9 +17,9 @@ the program uses to read known_hosts. There is no command window, and a
 first install does not need a separate Python or OpenSSH setup. The folder
 of .py files is only for editing. That copy still expects Windows OpenSSH at
 %SystemRoot%\System32\OpenSSH\ssh-keygen.exe. UpdateDesk.pyw opens it with no
-command window, using C:\Python314\pythonw.exe -I. Start.cmd does the same
-but opens a command window. Keep vendor, local_vault.py, local_store.py and
-the other files together when you run the .py copy.
+command window, using C:\Python314\pythonw.exe -I. Keep vendor,
+local_vault.py, local_store.py and the other files together when you run
+the .py copy.
 
 Getting started
 ---------------

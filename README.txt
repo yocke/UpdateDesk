@@ -1,8 +1,14 @@
 UpdateDesk
 ==========
 
-Version 1.0.3. The window title shows the same number. Change VERSION at the
+Version 1.0.4. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
+On startup, UpdateDesk checks GitHub for a newer release and offers to
+download and install it. A public repository needs no token. If GitHub hides
+the releases, UpdateDesk asks for a token that can read the repository, saves
+it encrypted on this PC, and leaves it out of backups. The installed program
+closes and reopens after an install. The editable .py copy only reports the
+new release.
 
 Double-click UpdateDesk.exe. The first time, it copies itself to
 %LOCALAPPDATA%\UpdateDesk and adds a Desktop shortcut and a Start menu
@@ -58,9 +64,12 @@ hosts, interactive MFA and sudo requiring a terminal are unsupported.
 
 Use Set up selected for one server or Update setup on all for a batch.
 Each row has its own admin username. Blank rows are skipped. Usernames are
-saved in the encrypted server list. SSH and sudo passwords are prompted
-separately and not saved. A wrong password can be typed again, up to three
-times, on that server. Cancel stops without using another try.
+saved in the encrypted server list. Set up selected and Update setup on all
+ask for the administrator password once. That password is used for SSH and,
+when the helper must be updated, for sudo. It is not saved. If sudo rejects
+it, UpdateDesk asks again. A wrong password can be typed again, up to three
+times, on that server. Cancel stops without using another try. Reboot still
+asks for its own sudo password.
 The app uploads install.py and identity.pub into a private temporary directory,
 runs the installer via sudo and attempts to remove the uploads on exit.
 It backs up changed managed scripts under /var/lib/aptcheck before replacement.

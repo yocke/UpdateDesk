@@ -8,7 +8,8 @@ from pathlib import Path
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR/'vendor'))
 sys.path.insert(1, str(APP_DIR))
-from local_store import restrict_folder, load_servers, save_servers, _valid_servers
+from local_store import restrict_folder, restrict_file, load_servers, save_servers, _valid_servers
+from local_vault import protect
 import paramiko
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import serialization
@@ -18,6 +19,7 @@ base = Path.home()/'.ssh'/'updatedesk'
 key = base/'identity'
 config = base/'servers.dpapi'
 legacy_config = base/'servers.json'
+github_token_path = base/'github.dpapi'
 def _keygen_path():
     # The installed program carries ssh-keygen. A source run still uses Windows OpenSSH.
     bundled=APP_DIR/'ssh-keygen.exe'
@@ -25,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.3'
+VERSION = '1.0.4'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
@@ -701,6 +703,7 @@ def connect(host,port,pin):
 def admin_auth(t,user,host):
     # Administrator SSH keys on this PC are not tried. The password is asked each time and never saved.
     # Each server gets three attempts. Cancel stops. A server that does not allow passwords is not retried.
+    # The returned password is for one sudo try during setup. The caller drops it. It is not stored.
     for attempt in range(3):
         password=prompt('SSH login',f'SSH password for {user}@{host}'+('. Wrong password, try again.' if attempt else ''))
         try:t.auth_password(user,password,fallback=False)
@@ -708,14 +711,14 @@ def admin_auth(t,user,host):
             raise RuntimeError('Administrator password was rejected.') from exc
         except paramiko.AuthenticationException:
             continue
-        if t.is_authenticated():return
+        if t.is_authenticated():return password
     raise RuntimeError('Administrator password was rejected.')
 
 MAX_SHOWN_LINE=4000
 def shown(line):
     return line if len(line)<=MAX_SHOWN_LINE else line[:MAX_SHOWN_LINE]+' … [line truncated for display]'
 
-def run_channel(t,cmd,label,sudo=False,progress_name=None):
+def run_channel(t,cmd,label,sudo=False,progress_name=None,sudo_password=None):
     with t.open_session(timeout=15) as ch:
         ch.set_combine_stderr(True)
         ch.exec_command(cmd)
@@ -724,6 +727,8 @@ def run_channel(t,cmd,label,sudo=False,progress_name=None):
         lines=[]
         marker=b'UD_SUDO_PASSWORD>'
         sudo_tries=0
+        held=sudo_password
+        sudo_password=None
         def note(line):
             # Show OS, update count, and cleanup as each line arrives. The rest of APT can still be running.
             if not progress_name:return
@@ -749,7 +754,13 @@ def run_channel(t,cmd,label,sudo=False,progress_name=None):
                         buf=bytearray(buf.replace(marker,b'',1))
                         again=sudo_tries>0
                         sudo_tries+=1
-                        ch.sendall((prompt('Server sudo','sudo password for '+label+('. Wrong password, try again.' if again else ''))+'\n').encode())
+                        # Setup tries the SSH password once. A later prompt means sudo refused it.
+                        if held is not None and not again:
+                            secret=held
+                            held=None
+                        else:secret=prompt('Server sudo','sudo password for '+label+('. Wrong password, try again.' if again else ''))
+                        try:ch.sendall((secret+'\n').encode())
+                        finally:secret=None
                     batch=[]
                     start=0
                     while True:
@@ -806,7 +817,7 @@ def restricted(host,port,pin,action,private):
                     report(name+' | Helper inspection failed: '+str(exc))
         return run_channel(t,action,host,progress_name=name if action in ('check','upgrade') else None)
 
-def install_remote(t,label):
+def install_remote(t,label,sudo_password=None):
     code,out=run_channel(t,'command -v sudo && test -x /usr/bin/python3 && test -x /usr/bin/apt-get',label)
     if code:raise RuntimeError('Setup requires sudo, python3 and apt on the server. Ask the administrator to install missing tools.')
     folder='/tmp/updatedesk-'+secrets.token_hex(16)
@@ -817,7 +828,8 @@ def install_remote(t,label):
                 report('Uploading '+path.name)
                 ftp.put(str(path),folder+'/'+path.name)
             report('Applying verified setup files…')
-            code,out=run_channel(t,f"sudo -S -p 'UD_SUDO_PASSWORD>' -- /usr/bin/python3 -I {folder}/install.py {folder}/identity.pub",label,True)
+            code,out=run_channel(t,f"sudo -S -p 'UD_SUDO_PASSWORD>' -- /usr/bin/python3 -I {folder}/install.py {folder}/identity.pub",label,True,sudo_password=sudo_password)
+            sudo_password=None
             if code:raise RuntimeError('Installer failed. See console above.')
         finally:
             for item in ('identity.pub','install.py'):
@@ -910,16 +922,18 @@ def ensure_setup(host,port,pin,user,private):
         'denied':'Key login rejected. Checking account using administrator access.'}[state])
     if not valid_admin(user) or user=='aptcheck':raise RuntimeError('A separate administrator account is required.')
     with connect(host,port,pin) as (t,_):
-        admin_auth(t,user,name)
-        code,record=run_channel(t,'getent passwd aptcheck',name)
-        if code==0:
-            if state=='denied':
-                raise RuntimeError('aptcheck exists but rejected this key. Verify its authorized key and SSH policy. No changes made.')
-            if not any(line.startswith('aptcheck:') and line.endswith(':/var/lib/aptcheck:/usr/local/sbin/aptcheck-shell') for line in record.splitlines()):
-                raise RuntimeError('Unrecognized aptcheck account. No changes made.')
-        elif code!=2 or state!='denied':
-            raise RuntimeError('Could not confirm account status. No changes made.')
-        install_remote(t,user+'@'+name)
+        password=admin_auth(t,user,name)
+        try:
+            code,record=run_channel(t,'getent passwd aptcheck',name)
+            if code==0:
+                if state=='denied':
+                    raise RuntimeError('aptcheck exists but rejected this key. Verify its authorized key and SSH policy. No changes made.')
+                if not any(line.startswith('aptcheck:') and line.endswith(':/var/lib/aptcheck:/usr/local/sbin/aptcheck-shell') for line in record.splitlines()):
+                    raise RuntimeError('Unrecognized aptcheck account. No changes made.')
+            elif code!=2 or state!='denied':
+                raise RuntimeError('Could not confirm account status. No changes made.')
+            install_remote(t,user+'@'+name,password)
+        finally:password=None
     with connect(host,port,pin) as (t,_):
         if probe_helper(t,name,private)!='current':raise RuntimeError('Helper verification failed after setup.')
     report(name+' | Restricted login and both SHA-256 hashes verified.')
@@ -1274,6 +1288,27 @@ def poll():
             if entry[0]=='log':
                 write(entry[1])
                 continue
+            if entry[0]=='app-update-auth':
+                ask_update_token()
+                continue
+            if entry[0]=='app-update-error':
+                write('Update check: '+entry[1])
+                if entry[1].startswith('GitHub rejected'):
+                    msg.showerror('UpdateDesk update',entry[1]+'\nThe next start asks for a token again.')
+                continue
+            if entry[0]=='app-update':
+                _,tag,url,size=entry
+                try:present_app_update(tag,url,size)
+                except Exception as exc:
+                    write('Update check: '+(str(exc) or type(exc).__name__))
+                continue
+            if entry[0]=='app-update-ready':
+                try:stage_update(entry[1])
+                except Exception as exc:
+                    msg.showerror('UpdateDesk update',str(exc) or type(exc).__name__)
+                    continue
+                root.quit()
+                continue
             if entry[0]=='prompt':
                 _,title,label,confirm,masked,reply=entry
                 value=None
@@ -1454,6 +1489,8 @@ def start(action,all_hosts=False,startup=False):
     retain_master_key()
     set_busy(True)
     threading.Thread(target=worker,args=(names,action,private)).start()
+import urllib.error
+import urllib.parse
 import urllib.request
 release_cache={}
 pending_feeds=set()
@@ -1687,6 +1724,230 @@ def _shortcut(link, target, folder):
     sp.run(['powershell','-NoProfile','-WindowStyle','Hidden','-Command',command],
            check=False, creationflags=sp.CREATE_NO_WINDOW)
 
+_ASSET_HOSTS=frozenset({
+    'github.com','api.github.com','objects.githubusercontent.com',
+    'release-assets.githubusercontent.com','github-releases.githubusercontent.com'})
+_update_auth=[]
+
+def parse_app_version(text):
+    text=str(text).strip()
+    if text[:1] in 'vV':text=text[1:]
+    if not re.fullmatch(r'\d+(?:\.\d+){1,3}',text):return None
+    return nums(text)
+
+def release_is_newer(tag):
+    remote,local=parse_app_version(tag),parse_app_version(VERSION)
+    return bool(remote and local and remote>local)
+
+def pick_update_asset(release):
+    if not isinstance(release,dict):raise RuntimeError('Unexpected GitHub response.')
+    tag=release.get('tag_name') or ''
+    if not release_is_newer(tag):return None
+    match=next((asset for asset in release.get('assets') or []
+                if isinstance(asset,dict) and asset.get('name')=='UpdateDesk.exe'),None)
+    if not match:raise RuntimeError('The newer release has no UpdateDesk.exe download.')
+    size,url=match.get('size'),match.get('url') or ''
+    if type(size) is not int or not 1_000_000<=size<=80_000_000:
+        raise RuntimeError('The update file size was refused.')
+    parts=urllib.parse.urlparse(url)
+    if parts.scheme!='https' or (parts.hostname or '').lower()!='api.github.com':
+        raise RuntimeError('The update link is not from GitHub.')
+    if not parts.path.startswith('/repos/yocke/UpdateDesk/releases/assets/'):
+        raise RuntimeError('The update link is not this repository.')
+    return tag,url,size
+
+class _GitHubRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        parts=urllib.parse.urlparse(newurl)
+        host=(parts.hostname or '').lower()
+        if parts.scheme!='https' or host not in _ASSET_HOSTS:
+            raise RuntimeError('Update download was redirected off GitHub.')
+        new=urllib.request.Request(newurl,headers={'User-Agent':'UpdateDesk','Accept':'application/octet-stream'})
+        old=(urllib.parse.urlparse(req.get_full_url()).hostname or '').lower()
+        if host==old:
+            auth=req.get_header('Authorization')
+            if auth:new.add_header('Authorization',auth)
+        return new
+
+def _github_opener():
+    return urllib.request.build_opener(_GitHubRedirect)
+
+def _github_headers(token,accept):
+    headers={'User-Agent':'UpdateDesk','Accept':accept}
+    if token:headers['Authorization']='Bearer '+token
+    return headers
+
+def github_get(url,token,accept,limit):
+    req=urllib.request.Request(url,headers=_github_headers(token,accept))
+    try:
+        with _github_opener().open(req,timeout=30) as response:
+            final=urllib.parse.urlparse(response.geturl())
+            if final.scheme!='https' or (final.hostname or '').lower() not in _ASSET_HOSTS:
+                raise RuntimeError('Update download left GitHub.')
+            data=response.read(limit+1)
+    except urllib.error.HTTPError as exc:
+        if exc.code==401:raise RuntimeError('GitHub rejected the saved token.') from None
+        if exc.code==403:raise RuntimeError('GitHub refused the update check.') from None
+        if exc.code==404:raise RuntimeError('No published UpdateDesk release was found.') from None
+        raise RuntimeError('GitHub update check failed ('+str(exc.code)+').') from None
+    except RuntimeError:raise
+    except Exception as exc:
+        raise RuntimeError('Could not reach GitHub. '+(str(exc) or type(exc).__name__)) from None
+    if len(data)>limit:raise RuntimeError('GitHub response was too large.')
+    return data
+
+def fetch_latest_release(token):
+    raw=github_get('https://api.github.com/repos/yocke/UpdateDesk/releases/latest',token,
+                   'application/vnd.github+json',1_000_000)
+    try:release=json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError('GitHub returned an unreadable release list.') from exc
+    return pick_update_asset(release)
+
+def download_update(token,url,size):
+    data=github_get(url,token,'application/octet-stream',size)
+    if len(data)!=size or not data.startswith(b'MZ'):
+        raise RuntimeError('The downloaded update did not match the published file.')
+    return data
+
+def load_github_token():
+    if not github_token_path.is_file():return ''
+    try:text=protect(github_token_path.read_bytes(),True).decode('utf-8')
+    except Exception:return ''
+    return text if re.fullmatch(r'[\x21-\x7e]{20,255}',text) else ''
+
+def save_github_token(token):
+    token=token.strip()
+    if not re.fullmatch(r'[\x21-\x7e]{20,255}',token):
+        raise RuntimeError('That does not look like a GitHub token.')
+    plain=token.encode('utf-8')
+    blob=protect(plain)
+    if protect(blob,True)!=plain:raise RuntimeError('Could not encrypt the GitHub token.')
+    partial=github_token_path.with_name('github.'+secrets.token_hex(4)+'.partial')
+    try:
+        with open(partial,'wb') as handle:
+            handle.write(blob)
+            handle.flush()
+            os.fsync(handle.fileno())
+        restrict_file(partial)
+        os.replace(partial,github_token_path)
+        restrict_file(github_token_path)
+    except Exception:
+        with contextlib.suppress(OSError):partial.unlink()
+        raise
+
+def forget_github_token():
+    with contextlib.suppress(OSError):github_token_path.unlink()
+
+def app_update_worker(token):
+    try:found=fetch_latest_release(token)
+    except RuntimeError as exc:
+        message=str(exc)
+        if message.startswith('GitHub rejected'):forget_github_token()
+        # A public repository answers without a token. A hidden one looks missing.
+        if not token and message.startswith('No published'):
+            events.put(('app-update-auth',))
+            return
+        _update_auth.clear()
+        events.put(('app-update-error',message))
+        return
+    if not found:
+        _update_auth.clear()
+        return
+    events.put(('app-update',)+found)
+
+def present_app_update(tag,url,size):
+    if not _update_auth:return
+    if not msg.askyesno('UpdateDesk update',
+            f'UpdateDesk {tag} is available. You have {VERSION}.\n\nDownload and install it now?\nUpdateDesk will close and reopen.',
+            default='no'):
+        _update_auth.clear()
+        return
+    if not getattr(sys,'frozen',False):
+        _update_auth.clear()
+        msg.showinfo('UpdateDesk update',
+            f'UpdateDesk {tag} is published.\nThis window is the editable copy, so it was not replaced.\n'
+            f'https://github.com/yocke/UpdateDesk/releases/tag/{urllib.parse.quote(tag)}')
+        return
+    token=_update_auth[0] if _update_auth else ''
+    def work():
+        try:
+            blob=download_update(token,url,size)
+            _update_auth.clear()
+            events.put(('app-update-ready',blob))
+        except Exception as exc:
+            _update_auth.clear()
+            events.put(('app-update-error',str(exc) or type(exc).__name__))
+    write('Downloading UpdateDesk '+tag+'…')
+    threading.Thread(target=work,daemon=True).start()
+
+_APPLY_PS="""param([int]$WaitPid, [string]$NewExe, [string]$Dest)
+$ErrorActionPreference = 'Stop'
+try {
+  for ($i = 0; $i -lt 60; $i++) {
+    if (-not (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 500
+  }
+  if (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) {
+    throw 'UpdateDesk is still open. Close it, then start UpdateDesk.new.exe in this folder.'
+  }
+  Move-Item -LiteralPath $NewExe -Destination $Dest -Force
+  Start-Process -FilePath $Dest
+  Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+} catch {
+  Add-Type -AssemblyName System.Windows.Forms
+  [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'UpdateDesk') | Out-Null
+}
+"""
+
+def stage_update(blob):
+    # shortcut: replaces only the installed exe after this process exits, source runs are not replaced
+    dest_dir=Path(os.environ.get('LOCALAPPDATA') or Path.home())/'UpdateDesk'
+    dest_dir.mkdir(parents=True,exist_ok=True)
+    dest=dest_dir/'UpdateDesk.exe'
+    staged=dest_dir/'UpdateDesk.new.exe'
+    partial=dest_dir/('UpdateDesk.new.'+secrets.token_hex(4)+'.partial')
+    try:
+        with open(partial,'wb') as handle:
+            handle.write(blob)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(partial,staged)
+    except Exception:
+        with contextlib.suppress(OSError):partial.unlink()
+        raise
+    script=dest_dir/'apply-update.ps1'
+    script.write_text(_APPLY_PS,encoding='utf-8')
+    flags=sp.DETACHED_PROCESS|sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW
+    sp.Popen(['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(script),
+              '-WaitPid',str(os.getpid()),'-NewExe',str(staged),'-Dest',str(dest)],
+             close_fds=True,creationflags=flags)
+
+def ask_update_token():
+    try:
+        token=prompt('GitHub updates',
+            'GitHub hid the UpdateDesk releases.\n'
+            'Paste a token that can read github.com/yocke/UpdateDesk.\n'
+            'It is saved encrypted on this PC and is left out of backups.\n'
+            'Cancel skips this check.',masked=True).strip()
+        save_github_token(token)
+    except RuntimeError as exc:
+        if str(exc)=='Cancelled.':return
+        msg.showerror('UpdateDesk update',str(exc) or type(exc).__name__)
+        return
+    except Exception as exc:
+        write('Update check skipped. '+(str(exc) or type(exc).__name__))
+        return
+    _update_auth[:]=[token]
+    threading.Thread(target=app_update_worker,args=(token,),daemon=True).start()
+
+def offer_app_update():
+    # Public releases need no token. A saved token is used only when GitHub hides the repository.
+    try:token=load_github_token()
+    except Exception:token=''
+    _update_auth[:]=[token]
+    threading.Thread(target=app_update_worker,args=(token,),daemon=True).start()
+
 def ensure_local_install():
     # The downloaded program copies itself once, then opens from the installed copy.
     if not getattr(sys, 'frozen', False):return
@@ -1735,7 +1996,7 @@ def main():
     root=tk.Tk()
     root.title('UpdateDesk '+VERSION)
     root.geometry('1340x680')
-    root.minsize(710,480)
+    root.minsize(900,480)
     logo=None
     try:
         logo=tk.PhotoImage(file=str(APP_DIR/'logo.png'))
@@ -1750,15 +2011,13 @@ def main():
         msg.showerror('UpdateDesk','Could not load saved servers.\n'+(str(exc) or type(exc).__name__),parent=root)
         root.destroy()
         return
-    header=ttk.Frame(root)
-    header.pack(fill='x',padx=18,pady=12)
+    bar=ttk.Frame(root)
+    bar.pack(fill='x',padx=16,pady=(12,0))
+    ttk.Label(bar,text='UpdateDesk  '+VERSION,font=('Segoe UI',18,'bold')).pack(side='right')
     if logo is not None:
         small=logo.subsample(max(1, logo.width()//36))
         root._logo_small=small
-        ttk.Label(header,image=small).pack(side='left',padx=(0,10))
-    ttk.Label(header,text='UpdateDesk  '+VERSION,font=('Segoe UI',18,'bold')).pack(side='left')
-    bar=ttk.Frame(root)
-    bar.pack(fill='x',padx=16)
+        ttk.Label(bar,image=small).pack(side='right',padx=(0,10))
     buttons=[]
     for title,fn in [('Add server',enroll),('Set up selected',lambda:enroll(True)),('Update setup on all',setup_all),('Edit',edit_server),('Forget',remove),('Check all',lambda:start('check',True)),('Check selected',lambda:start('check')),('Install updates',lambda:start('upgrade')),('Preview cleanup',lambda:start('cleanup')),('Reboot',reboot_selected)]:
         if title=='Check all':
@@ -1794,6 +2053,7 @@ def main():
     write('An arrow in OS marks a newer published release. Double-click a server for details and LTS comparisons.')
     root.protocol('WM_DELETE_WINDOW',close_window)
     root.after(100,poll)
+    root.after(800,offer_app_update)
     if servers:
         if key.is_file():
             write('Checking all saved servers…')

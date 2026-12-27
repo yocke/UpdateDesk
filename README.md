@@ -2,7 +2,7 @@
 
 UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windows PC. Each server gets one limited login. The private key stays on your PC.
 
-![UpdateDesk 1.0.3](screenshot.png)
+![UpdateDesk 1.0.4](screenshot.png)
 
 ## Install
 
@@ -34,8 +34,14 @@ Use this when you change computers or reinstall Windows.
 
 Copying the settings folder by itself does not work on another PC. The server list is locked to the Windows account that saved it.
 
+## Updates
+
+UpdateDesk checks GitHub when it starts. When a newer release is there, it asks before it downloads and installs that release. The program then closes and opens again.
+
+Set up selected and Update setup on all ask for the administrator password once. That password is also used for sudo when the helper on the server must be updated. It stays only for that setup.
+
 ## Version
 
-The window title shows the version. This copy is 1.0.3. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
+The window title shows the version. This copy is 1.0.4. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
 
 Longer notes are in [README.txt](README.txt).

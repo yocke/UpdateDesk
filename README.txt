@@ -1,7 +1,7 @@
 UpdateDesk
 ==========
 
-Version 1.0.0. The window title shows the same number. Change VERSION at the
+Version 1.0.1. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 
 Double-click UpdateDesk.exe. The first time, it copies itself to

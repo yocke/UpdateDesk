@@ -18,7 +18,7 @@ config = base/'servers.dpapi'
 legacy_config = base/'servers.json'
 SSH_KEYGEN = Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 events = queue.Queue()
 def execute(args):
     if not SSH_KEYGEN.is_file():raise RuntimeError('Windows OpenSSH key tool was not found at '+str(SSH_KEYGEN))
@@ -1530,6 +1530,14 @@ def main():
     root.title('UpdateDesk '+VERSION)
     root.geometry('1340x680')
     root.minsize(710,480)
+    logo=None
+    try:
+        logo=tk.PhotoImage(file=str(APP_DIR/'logo.png'))
+        try:root.iconbitmap(str(APP_DIR/'logo.ico'))
+        except tk.TclError:pass
+        root.iconphoto(True, logo)
+        root._logo=logo
+    except tk.TclError:pass
     try:servers=load_servers(config,legacy_config)
     except Exception as exc:
         root.withdraw()
@@ -1538,6 +1546,10 @@ def main():
         return
     header=ttk.Frame(root)
     header.pack(fill='x',padx=18,pady=12)
+    if logo is not None:
+        small=logo.subsample(max(1, logo.width()//36))
+        root._logo_small=small
+        ttk.Label(header,image=small).pack(side='left',padx=(0,10))
     ttk.Label(header,text='UpdateDesk  '+VERSION,font=('Segoe UI',18,'bold')).pack(side='left')
     bar=ttk.Frame(root)
     bar.pack(fill='x',padx=16)

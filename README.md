@@ -1,0 +1,41 @@
+# UpdateDesk
+
+UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windows PC. Each server gets one limited login. The private key stays on your PC.
+
+![UpdateDesk 1.0.3](screenshot.png)
+
+## Install
+
+1. Download `UpdateDesk.exe` from the [latest release](https://github.com/yocke/UpdateDesk/releases/latest).
+2. Double-click it. The first time, it copies itself into your local AppData folder and adds a Desktop shortcut and a Start menu shortcut.
+3. Close UpdateDesk before you replace the program, or the copy cannot finish.
+
+Python is inside the program. A first install does not need a separate Python or OpenSSH setup. Windows may warn because the program is not signed. Choose More info, then Run anyway.
+
+## Add a server
+
+Click **Add server** and enter the administrator as `admin@host` or `admin@host:2222`. The usual SSH port is 22.
+
+Compare the server fingerprint with the server console, then type the first eight characters after `SHA256:`. The check is case-sensitive. A wrong value or Cancel stops before login.
+
+On the server console:
+
+```
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+## Move to another PC
+
+Use this when you change computers or reinstall Windows.
+
+**Save backup** asks for the update-key passphrase and writes one file. Keep that file and the passphrase together, somewhere you can copy, such as a USB stick. Save it outside the UpdateDesk settings folder. Passwords are not in the backup.
+
+**Restore backup** on the new PC asks for the same passphrase. If that PC already has an UpdateDesk key or server list, it asks before it replaces them.
+
+Copying the settings folder by itself does not work on another PC. The server list is locked to the Windows account that saved it.
+
+## Version
+
+The window title shows the version. This copy is 1.0.3. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
+
+Longer notes are in [README.txt](README.txt).

@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, messagebox as msg, simpledialog
+from tkinter import ttk, messagebox as msg, simpledialog, filedialog
 import ast, contextlib, hashlib, json, os, queue, re, secrets, shutil, socket
 import subprocess as sp, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
@@ -8,17 +8,25 @@ from pathlib import Path
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR/'vendor'))
 sys.path.insert(1, str(APP_DIR))
-from local_store import restrict_folder, load_servers, save_servers
+from local_store import restrict_folder, load_servers, save_servers, _valid_servers
 import paramiko
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 base = Path.home()/'.ssh'/'updatedesk'
 key = base/'identity'
 config = base/'servers.dpapi'
 legacy_config = base/'servers.json'
-SSH_KEYGEN = Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
+def _keygen_path():
+    # The installed program carries ssh-keygen. A source run still uses Windows OpenSSH.
+    bundled=APP_DIR/'ssh-keygen.exe'
+    if getattr(sys,'frozen',False) and bundled.is_file():return bundled
+    return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
+SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.1'
+VERSION = '1.0.3'
+BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
     if not SSH_KEYGEN.is_file():raise RuntimeError('Windows OpenSSH key tool was not found at '+str(SSH_KEYGEN))
@@ -484,6 +492,195 @@ def authorize_change(label):
             if attempt==2:raise RuntimeError('Could not confirm the update key. Check the passphrase and try again.')
         raise RuntimeError('Could not confirm the update key.')
 
+class BackupKeyError(Exception):
+    pass
+
+def _backup_key(passphrase,salt):
+    # n=16384 keeps a backup click quick. Raise it if guessing this passphrase becomes realistic.
+    return hashlib.scrypt(passphrase.encode('utf-8'),salt=salt,n=2**14,r=8,p=1,dklen=32)
+
+def seal_backup(passphrase,identity,public,restored):
+    parts=public.split()
+    if (not isinstance(identity,(bytes,bytearray)) or not bytes(identity).startswith(b'-----BEGIN OPENSSH PRIVATE KEY-----')
+            or len(parts)<2 or parts[0]!='ssh-ed25519' or not re.fullmatch(r'[A-Za-z0-9+/]+=*',parts[1])
+            or not _valid_servers(restored)):
+        raise RuntimeError('Could not read the local update key or server list.')
+    payload=json.dumps({'v':1,'identity':bytes(identity).decode('ascii'),'public':public.strip(),'servers':restored},separators=(',',':')).encode('utf-8')
+    salt,nonce=secrets.token_bytes(16),secrets.token_bytes(12)
+    sealed=AESGCM(_backup_key(passphrase,salt)).encrypt(nonce,payload,BACKUP_MAGIC)
+    return BACKUP_MAGIC+salt+nonce+sealed
+
+def open_backup(passphrase,blob):
+    if not isinstance(blob,(bytes,bytearray)) or len(blob)>2_000_000 or not blob.startswith(BACKUP_MAGIC) or len(blob)<5+16+12+16:
+        raise RuntimeError('This is not an UpdateDesk backup.')
+    salt,nonce,sealed=bytes(blob[5:21]),bytes(blob[21:33]),bytes(blob[33:])
+    try:raw=AESGCM(_backup_key(passphrase,salt)).decrypt(nonce,sealed,BACKUP_MAGIC)
+    except InvalidTag as exc:raise BackupKeyError('Could not open the backup. Check the passphrase.') from exc
+    except Exception as exc:raise RuntimeError('Could not open the backup.') from exc
+    try:
+        data=json.loads(raw)
+        if not isinstance(data,dict) or data.get('v')!=1:raise ValueError
+        identity,public,restored=data['identity'].encode('ascii'),data['public'],data['servers']
+    except Exception as exc:
+        raise RuntimeError('This backup could not be read.') from exc
+    if not identity.startswith(b'-----BEGIN OPENSSH PRIVATE KEY-----') or not isinstance(public,str) or not _valid_servers(restored):
+        raise RuntimeError('This backup could not be read.')
+    return identity,public,restored
+
+def _in_settings(path):
+    try:Path(path).resolve().relative_to(base.resolve())
+    except ValueError:return False
+    return True
+
+def _restore_bytes(path,data):
+    if data is None:
+        if path.is_file():path.unlink()
+        return
+    temp=path.with_name(path.name+'.'+secrets.token_hex(4)+'.tmp')
+    try:
+        with open(temp,'wb') as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp,path)
+    finally:
+        with contextlib.suppress(OSError):temp.unlink()
+
+def _move_into_place(temp,target):
+    if target.exists():_replace_file(temp,target)
+    else:_publish_new_file(temp,target)
+
+def _passphrase_for_backup(purpose):
+    try:paramiko.Ed25519Key.from_private_key_file(str(key))
+    except paramiko.PasswordRequiredException:pass
+    except Exception as exc:
+        raise RuntimeError('Could not read the local update key: '+(str(exc) or type(exc).__name__)) from exc
+    else:raise RuntimeError('Protect the update key with a passphrase before '+purpose+'.')
+    expected=public_key_base64()
+    for attempt in range(3):
+        try:passphrase=prompt('Update key','Enter the update-key passphrase to '+purpose+('. Wrong passphrase, try again.' if attempt else ''),masked=True)
+        except RuntimeError as exc:
+            if str(exc)=='Cancelled.':raise RuntimeError('Cancelled.') from None
+            raise
+        try:private=paramiko.Ed25519Key.from_private_key_file(str(key),password=passphrase)
+        except paramiko.SSHException:private=None
+        if private is not None and private.get_name()=='ssh-ed25519' and secrets.compare_digest(private.get_base64().encode('ascii'),expected.encode('ascii')):
+            return passphrase
+        if attempt==2:raise RuntimeError('Could not unlock the update key. Check the passphrase and try again.')
+    raise RuntimeError('Could not unlock the update key.')
+
+def apply_backup(identity,public,restored,passphrase):
+    # Replace the local key and server list. The Windows lock on the server list is recreated on this PC.
+    global _master_key
+    if _key_users or _master_busy or reboots:
+        raise RuntimeError('Wait until the current action finishes, then try again.')
+    parts=public.split()
+    if len(parts)<2 or parts[0]!='ssh-ed25519':raise RuntimeError('This backup does not contain a matching public key.')
+    base.mkdir(parents=True,exist_ok=True)
+    restrict_folder(base)
+    temp_key=base/f'identity.{secrets.token_hex(8)}.tmp'
+    temp_pub=base/f'identity.pub.{secrets.token_hex(8)}.tmp'
+    try:
+        _write_private_temp(temp_key,identity)
+        temp_pub.write_text(public.strip()+'\n',encoding='ascii')
+        restrict_folder(base)
+        _verify_encrypted_key(temp_key,passphrase,parts[1])
+        old_key=key.read_bytes() if key.is_file() else None
+        old_pub=(base/'identity.pub').read_bytes() if (base/'identity.pub').is_file() else None
+        old_cfg=config.read_bytes() if config.is_file() else None
+        old_servers=dict(servers)
+        try:
+            _move_into_place(temp_key,key)
+            _move_into_place(temp_pub,base/'identity.pub')
+            save_servers(config,restored)
+            if legacy_config.exists():
+                if not legacy_config.is_file():raise RuntimeError('Old plain-text server list path is not a file: '+str(legacy_config)+'.')
+                legacy_config.unlink()
+            servers.clear()
+            servers.update(restored)
+            _master_key=None
+            restrict_folder(base)
+        except Exception as exc:
+            try:
+                _restore_bytes(key,old_key)
+                _restore_bytes(base/'identity.pub',old_pub)
+                _restore_bytes(config,old_cfg)
+                restrict_folder(base)
+            except Exception as back:
+                raise RuntimeError('Could not restore the backup, and the previous key could not be put back. '+(str(back) or type(back).__name__)) from exc
+            servers.clear()
+            servers.update(old_servers)
+            raise
+    finally:
+        for temp in (temp_key,temp_pub):
+            with contextlib.suppress(OSError):temp.unlink()
+
+def _busy_backup():
+    if _key_users or _master_busy or reboots:
+        msg.showerror('UpdateDesk','Wait until the current action finishes, then try again.')
+        return True
+    return False
+
+def _refresh_restored():
+    for item in table.get_children():table.delete(item)
+    for name in servers:show_server(name,'Unchecked')
+    sort_table()
+    refresh_controls()
+
+def save_backup():
+    if _busy_backup():return
+    if not key.is_file() or not (base/'identity.pub').is_file():
+        return msg.showerror('Save backup','There is no update key to back up yet. Add a server first.')
+    try:passphrase=_passphrase_for_backup('save a backup')
+    except RuntimeError as exc:
+        if str(exc)=='Cancelled.':return
+        return msg.showerror('Save backup',str(exc) or type(exc).__name__)
+    docs=Path.home()/'Documents'
+    path=filedialog.asksaveasfilename(parent=root,title='Save UpdateDesk backup',defaultextension='.udbackup',
+        filetypes=[('UpdateDesk backup','*.udbackup')],initialdir=str(docs if docs.is_dir() else Path.home()),
+        initialfile='UpdateDesk-backup.udbackup')
+    if not path:return
+    if _in_settings(path):
+        return msg.showerror('Save backup','Save the backup outside the UpdateDesk settings folder.')
+    try:
+        blob=seal_backup(passphrase,key.read_bytes(),(base/'identity.pub').read_text(encoding='ascii'),dict(servers))
+        _restore_bytes(Path(path),blob)
+    except Exception as exc:
+        return msg.showerror('Save backup',str(exc) or type(exc).__name__)
+    write('Backup saved. Keep this file and the update-key passphrase. Both are needed on another PC.')
+    msg.showinfo('Save backup','Backup saved.\n\n'+path+'\n\nKeep the file somewhere safe. Restoring it asks for the same update-key passphrase.')
+
+def restore_backup():
+    if _busy_backup():return
+    path=filedialog.askopenfilename(parent=root,title='Restore UpdateDesk backup',filetypes=[('UpdateDesk backup','*.udbackup'),('All files','*.*')])
+    if not path:return
+    try:blob=Path(path).read_bytes()
+    except OSError as exc:
+        return msg.showerror('Restore backup','Could not read the backup.\n'+(str(exc) or type(exc).__name__))
+    data=None
+    for attempt in range(3):
+        try:passphrase=prompt('Restore backup','Enter the update-key passphrase for this backup.'+('. Wrong passphrase, try again.' if attempt else ''),masked=True)
+        except RuntimeError as exc:
+            if str(exc)=='Cancelled.':return
+            return msg.showerror('Restore backup',str(exc) or type(exc).__name__)
+        try:data=open_backup(passphrase,blob)
+        except BackupKeyError:
+            if attempt==2:return msg.showerror('Restore backup','Could not open the backup. Check the passphrase.')
+            continue
+        except RuntimeError as exc:
+            return msg.showerror('Restore backup',str(exc) or type(exc).__name__)
+        break
+    if data is None:return
+    have=key.exists() or (base/'identity.pub').exists() or config.exists() or legacy_config.exists() or bool(servers)
+    if have and not msg.askyesno('Restore backup','This PC already has an UpdateDesk key or server list. Replace them with this backup?\n\nThe current key and server list on this PC will be replaced.',default='no'):
+        return
+    try:apply_backup(*data,passphrase)
+    except Exception as exc:
+        return msg.showerror('Restore backup',str(exc) or type(exc).__name__)
+    _refresh_restored()
+    write('Backup restored. The next check asks for the update-key passphrase.')
+    msg.showinfo('Restore backup','Backup restored on this PC.\n\nThe next check asks for the update-key passphrase.')
+
 @contextlib.contextmanager
 def connect(host,port,pin):
     with socket.create_connection((host,port),timeout=12) as sock:
@@ -518,7 +715,7 @@ MAX_SHOWN_LINE=4000
 def shown(line):
     return line if len(line)<=MAX_SHOWN_LINE else line[:MAX_SHOWN_LINE]+' … [line truncated for display]'
 
-def run_channel(t,cmd,label,sudo=False):
+def run_channel(t,cmd,label,sudo=False,progress_name=None):
     with t.open_session(timeout=15) as ch:
         ch.set_combine_stderr(True)
         ch.exec_command(cmd)
@@ -527,6 +724,13 @@ def run_channel(t,cmd,label,sudo=False):
         lines=[]
         marker=b'UD_SUDO_PASSWORD>'
         sudo_tries=0
+        def note(line):
+            # Show OS, update count, and cleanup as each line arrives. The rest of APT can still be running.
+            if not progress_name:return
+            if line.startswith('UD_OS '):detect_os(progress_name,line)
+            elif line.startswith('UD_CLEANUP '):events.put(('cleanup',progress_name,cleanup_label(0,line)))
+            elif cmd in ('check','upgrade') and line[:1].isdigit() and ' upgraded, ' in line:
+                events.put((progress_name,status(0,line,cmd),''))
         while True:
             if ch.recv_ready():
                 chunk=ch.recv(32768)
@@ -566,6 +770,7 @@ def run_channel(t,cmd,label,sudo=False):
                             ch.sendall(b'YES\n')
                             continue
                         lines.append(line)
+                        note(line)
                         if cmd!='capabilities':batch.append(label+' | '+shown(line))
                     if start:del buf[:start]
                     if batch:report('\n'.join(batch))
@@ -574,6 +779,7 @@ def run_channel(t,cmd,label,sudo=False):
                 if buf:
                     line=bytes(buf).decode(errors='replace')
                     lines.append(line)
+                    note(line)
                     if cmd!='capabilities':report(label+' | '+shown(line))
                 return ch.recv_exit_status(),'\n'.join(lines)
             else:time.sleep(.05)
@@ -588,8 +794,8 @@ def restricted(host,port,pin,action,private):
     with connect(host,port,pin) as (t,_):
         t.auth_publickey('aptcheck',private)
         if not t.is_authenticated():raise RuntimeError('Restricted SSH login failed.')
+        name=f'{host}:{port}'
         if action=='check':
-            name=f'{host}:{port}'
             ssh_hint(name,t.remote_version)
             if name in servers:
                 try:
@@ -598,7 +804,7 @@ def restricted(host,port,pin,action,private):
                 except Exception as exc:
                     events.put(('helper',name,'Unverified'))
                     report(name+' | Helper inspection failed: '+str(exc))
-        return run_channel(t,action,host)
+        return run_channel(t,action,host,progress_name=name if action in ('check','upgrade') else None)
 
 def install_remote(t,label):
     code,out=run_channel(t,'command -v sudo && test -x /usr/bin/python3 && test -x /usr/bin/apt-get',label)
@@ -1534,10 +1740,10 @@ def main():
     try:
         logo=tk.PhotoImage(file=str(APP_DIR/'logo.png'))
         try:root.iconbitmap(str(APP_DIR/'logo.ico'))
-        except tk.TclError:pass
+        except Exception:pass
         root.iconphoto(True, logo)
         root._logo=logo
-    except tk.TclError:pass
+    except Exception:logo=None
     try:servers=load_servers(config,legacy_config)
     except Exception as exc:
         root.withdraw()
@@ -1562,6 +1768,12 @@ def main():
         b.pack(side='left',padx=3)
         buttons.append(b)
     stop_button=ttk.Button(bar,text='Stop waiting',command=stop_selected)
+    spare=ttk.Frame(root)
+    spare.pack(fill='x',padx=16)
+    for title,fn in [('Save backup',save_backup),('Restore backup',restore_backup)]:
+        b=ttk.Button(spare,text=title,command=fn)
+        b.pack(side='left',padx=3)
+        buttons.append(b)
     table=ttk.Treeview(root,columns=('name','ip','os','helper','cleanup','status'),show='headings',selectmode='browse',height=7)
     for col,w in [('name',145),('ip',160),('os',290),('helper',135),('cleanup',225),('status',330)]:
         table.heading(col,text='OS  ·  Installed → Newer' if col=='os' else col.capitalize(),anchor='w')

@@ -153,6 +153,13 @@ def package_sizes():
             sizes[pkg]=size if pkg not in sizes else None
     return sizes
 
+def cached_downloads():
+    # An empty download cache has nothing for autoclean to count. Listing it is cheaper than another APT scan.
+    for folder in ('/var/cache/apt/archives','/var/cache/apt/archives/partial'):
+        try:names=os.listdir(folder)
+        except OSError:return True
+        if any(name.endswith(('.deb','.deb.partial')) for name in names):return True
+    return False
 def plan():
     lines=simulate('autoremove')
     if any(line.startswith(('Inst ','Conf ')) for line in lines):
@@ -162,7 +169,9 @@ def plan():
         raise ValueError('Refusing to remove running kernel packages.')
     sizes=package_sizes() if removed else {}
     packages=[(line[5:],sizes.get(line.split()[1])) for line in removed]
-    archives=[(line[4:],archive_size(line)) for line in simulate('autoclean') if line.startswith('Del ')]
+    archives=[]
+    if cached_downloads():
+        archives=[(line[4:],archive_size(line)) for line in simulate('autoclean') if line.startswith('Del ')]
     return packages,archives
 
 def total(items):

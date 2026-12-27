@@ -1,17 +1,19 @@
 UpdateDesk
 ==========
 
-Version 1.0.1. The window title shows the same number. Change VERSION at the
+Version 1.0.3. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 
 Double-click UpdateDesk.exe. The first time, it copies itself to
 %LOCALAPPDATA%\UpdateDesk and adds a Desktop shortcut and a Start menu
-shortcut. Python is inside that program. There is no command window. Windows
-OpenSSH must still be at %SystemRoot%\System32\OpenSSH\ssh-keygen.exe.
-The folder of .py files is only for editing. UpdateDesk.pyw opens that copy
-with no command window, using C:\Python314\pythonw.exe -I. Start.cmd does the
-same but opens a command window. Keep vendor, local_vault.py, local_store.py
-and the other files together when you run the .py copy.
+shortcut. Python is inside that program, and so is the small OpenSSH tool
+the program uses to read known_hosts. There is no command window, and a
+first install does not need a separate Python or OpenSSH setup. The folder
+of .py files is only for editing. That copy still expects Windows OpenSSH at
+%SystemRoot%\System32\OpenSSH\ssh-keygen.exe. UpdateDesk.pyw opens it with no
+command window, using C:\Python314\pythonw.exe -I. Start.cmd does the same
+but opens a command window. Keep vendor, local_vault.py, local_store.py and
+the other files together when you run the .py copy.
 
 Getting started
 ---------------
@@ -26,6 +28,12 @@ encrypted copy is verified. If both files exist with different contents, or the
 encrypted file cannot be read, both are preserved and an error is shown.
 Upgrading the desktop app does not require setting up servers again. DPAPI
 files cannot be decrypted after copying them to another PC or Windows account.
+Use Save backup and Restore backup to move the update key and the server list.
+The backup file is locked with the update-key passphrase. Keep that file and
+the passphrase. Restore asks for the passphrase, then builds a new Windows
+lock for the server list on that PC. If this PC already has a key or server
+list, Restore asks before it replaces them. Save the backup outside the
+settings folder. Passwords are not in the backup because they are never saved.
 
 Use Add server and enter admin@host or admin@host:2222. The default SSH
 port is 22. Edit changes the alias, address, administrator or host key.
@@ -123,8 +131,10 @@ Services can restart. Modified configuration files are kept on dpkg conflicts.
 A new kernel is installed only when every new package belongs to the kernel.
 Any other new package stays held back, and so does a kernel that would remove
 a package. This app never performs a distribution upgrade. Review reboot
-notices and service restarts. After this program is updated, run Update setup
-on all once so each server receives the new helper.
+notices and service restarts. A check fills in the OS and the update count
+while the server is still scanning. An empty download cache is not scanned
+again. After this program is updated, run Update setup on all once so each
+server receives the new helper.
 
 Preview cleanup lists unused dependencies and obsolete downloads. Estimates
 use dpkg Installed-Size and APT download sizes. Actual results vary. Check

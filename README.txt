@@ -1,7 +1,7 @@
 UpdateDesk
 ==========
 
-Version 1.0.4. The window title shows the same number. Change VERSION at the
+Version 1.0.5. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 On startup, UpdateDesk checks GitHub for a newer release and offers to
 download and install it. A public repository needs no token. If GitHub hides

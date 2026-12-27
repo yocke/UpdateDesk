@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.4'
+VERSION = '1.0.5'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
@@ -1214,8 +1214,8 @@ def refresh_controls(*args):
         blocked=foreground or (name and b['text'] not in ('Add server','Check all','Update setup on all'))
         b.configure(state='disabled' if blocked else 'normal')
     if name in waiting and not reboots[name].is_set():
-        stop_button.pack(side='left',padx=3)
-    else:stop_button.pack_forget()
+        stop_button.grid()
+    else:stop_button.grid_remove()
 
 def stop_selected():
     name=selected_reboot()
@@ -1996,7 +1996,7 @@ def main():
     root=tk.Tk()
     root.title('UpdateDesk '+VERSION)
     root.geometry('1340x680')
-    root.minsize(900,480)
+    root.minsize(1100,480)
     logo=None
     try:
         logo=tk.PhotoImage(file=str(APP_DIR/'logo.png'))
@@ -2011,28 +2011,30 @@ def main():
         msg.showerror('UpdateDesk','Could not load saved servers.\n'+(str(exc) or type(exc).__name__),parent=root)
         root.destroy()
         return
-    bar=ttk.Frame(root)
-    bar.pack(fill='x',padx=16,pady=(12,0))
-    ttk.Label(bar,text='UpdateDesk  '+VERSION,font=('Segoe UI',18,'bold')).pack(side='right')
+    top=ttk.Frame(root)
+    top.pack(fill='x',padx=16,pady=(12,0))
+    brand=ttk.Frame(top)
+    brand.pack(side='right',padx=(18,0))
+    ttk.Label(brand,text='UpdateDesk',font=('Segoe UI',18,'bold')).pack(side='right')
     if logo is not None:
         small=logo.subsample(max(1, logo.width()//36))
         root._logo_small=small
-        ttk.Label(bar,image=small).pack(side='right',padx=(0,10))
+        ttk.Label(brand,image=small).pack(side='right',padx=(0,10))
+    grid=ttk.Frame(top)
+    grid.pack(side='left')
+    rows=[
+        [('Add server',enroll),('Set up selected',lambda:enroll(True)),('Update setup on all',setup_all),('Edit',edit_server),('Forget',remove),('Save backup',save_backup)],
+        [('Check all',lambda:start('check',True)),('Check selected',lambda:start('check')),('Install updates',lambda:start('upgrade')),('Preview cleanup',lambda:start('cleanup')),('Reboot',reboot_selected),('Restore backup',restore_backup)],
+    ]
     buttons=[]
-    for title,fn in [('Add server',enroll),('Set up selected',lambda:enroll(True)),('Update setup on all',setup_all),('Edit',edit_server),('Forget',remove),('Check all',lambda:start('check',True)),('Check selected',lambda:start('check')),('Install updates',lambda:start('upgrade')),('Preview cleanup',lambda:start('cleanup')),('Reboot',reboot_selected)]:
-        if title=='Check all':
-            bar=ttk.Frame(root)
-            bar.pack(fill='x',padx=16,pady=4)
-        b=ttk.Button(bar,text=title,command=fn)
-        b.pack(side='left',padx=3)
-        buttons.append(b)
-    stop_button=ttk.Button(bar,text='Stop waiting',command=stop_selected)
-    spare=ttk.Frame(root)
-    spare.pack(fill='x',padx=16)
-    for title,fn in [('Save backup',save_backup),('Restore backup',restore_backup)]:
-        b=ttk.Button(spare,text=title,command=fn)
-        b.pack(side='left',padx=3)
-        buttons.append(b)
+    for row,actions in enumerate(rows):
+        for col,(title,fn) in enumerate(actions):
+            b=ttk.Button(grid,text=title,command=fn)
+            b.grid(row=row,column=col,padx=(0,6),pady=2,sticky='ew')
+            buttons.append(b)
+    stop_button=ttk.Button(grid,text='Stop waiting',command=stop_selected)
+    stop_button.grid(row=1,column=6,padx=(0,6),pady=2,sticky='w')
+    stop_button.grid_remove()
     table=ttk.Treeview(root,columns=('name','ip','os','helper','cleanup','status'),show='headings',selectmode='browse',height=7)
     for col,w in [('name',145),('ip',160),('os',290),('helper',135),('cleanup',225),('status',330)]:
         table.heading(col,text='OS  ·  Installed → Newer' if col=='os' else col.capitalize(),anchor='w')

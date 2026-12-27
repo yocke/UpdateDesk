@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.6'
+VERSION = '1.0.7'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
@@ -1292,9 +1292,13 @@ def poll():
                 ask_update_token()
                 continue
             if entry[0]=='app-update-error':
+                hide_update_progress()
                 write('Update check: '+entry[1])
                 if entry[1].startswith('GitHub rejected'):
                     msg.showerror('UpdateDesk update',entry[1]+'\nThe next start asks for a token again.')
+                continue
+            if entry[0]=='app-update-progress':
+                show_update_progress(entry[1],entry[2])
                 continue
             if entry[0]=='app-update':
                 _,tag,url,size=entry
@@ -1303,8 +1307,13 @@ def poll():
                     write('Update check: '+(str(exc) or type(exc).__name__))
                 continue
             if entry[0]=='app-update-ready':
-                try:stage_update(entry[1])
+                try:
+                    show_update_progress(len(entry[1]),len(entry[1]))
+                    update_label.configure(text='Download finished. UpdateDesk will close and open again.')
+                    root.update_idletasks()
+                    stage_update(entry[1])
                 except Exception as exc:
+                    hide_update_progress()
                     msg.showerror('UpdateDesk update',str(exc) or type(exc).__name__)
                     continue
                 root.quit()
@@ -1804,8 +1813,36 @@ def fetch_latest_release(token):
         raise RuntimeError('GitHub returned an unreadable release list.') from exc
     return pick_update_asset(release)
 
-def download_update(token,url,size):
-    data=github_get(url,token,'application/octet-stream',size)
+def download_update(token,url,size,progress=None):
+    # Stream the file so the window can show how much has arrived.
+    req=urllib.request.Request(url,headers=_github_headers(token,'application/octet-stream'))
+    try:
+        with _github_opener().open(req,timeout=30) as response:
+            final=urllib.parse.urlparse(response.geturl())
+            if final.scheme!='https' or (final.hostname or '').lower() not in _ASSET_HOSTS:
+                raise RuntimeError('Update download left GitHub.')
+            chunks=[]
+            got=0
+            shown=-1
+            while got<size:
+                block=response.read(min(256*1024,size-got))
+                if not block:break
+                chunks.append(block)
+                got+=len(block)
+                if progress:
+                    pct=got*100//size
+                    if pct!=shown:
+                        shown=pct
+                        progress(got,size)
+            data=b''.join(chunks)
+    except urllib.error.HTTPError as exc:
+        if exc.code==401:raise RuntimeError('GitHub rejected the saved token.') from None
+        if exc.code==403:raise RuntimeError('GitHub refused the update check.') from None
+        if exc.code==404:raise RuntimeError('No published UpdateDesk release was found.') from None
+        raise RuntimeError('GitHub update check failed ('+str(exc.code)+').') from None
+    except RuntimeError:raise
+    except Exception as exc:
+        raise RuntimeError('Could not reach GitHub. '+(str(exc) or type(exc).__name__)) from None
     if len(data)!=size or not data.startswith(b'MZ'):
         raise RuntimeError('The downloaded update did not match the published file.')
     return data
@@ -1870,35 +1907,85 @@ def present_app_update(tag,url,size):
             f'https://github.com/yocke/UpdateDesk/releases/tag/{urllib.parse.quote(tag)}')
         return
     token=_update_auth[0] if _update_auth else ''
+    def report(got,total):
+        events.put(('app-update-progress',got,total))
     def work():
         try:
-            blob=download_update(token,url,size)
+            blob=download_update(token,url,size,report)
             _update_auth.clear()
             events.put(('app-update-ready',blob))
         except Exception as exc:
             _update_auth.clear()
             events.put(('app-update-error',str(exc) or type(exc).__name__))
+    show_update_progress(0,size)
     write('Downloading UpdateDesk '+tag+'…')
     threading.Thread(target=work,daemon=True).start()
 
-_APPLY_PS="""param([int]$WaitPid, [string]$NewExe, [string]$Dest)
+_APPLY_PS="""param([int]$WaitPid, [int]$ParentPid, [string]$NewExe, [string]$Dest)
 $ErrorActionPreference = 'Stop'
+function Wait-PidGone([int]$ProcId) {
+  if ($ProcId -le 0) { return }
+  for ($i = 0; $i -lt 80; $i++) {
+    if (-not (Get-Process -Id $ProcId -ErrorAction SilentlyContinue)) { return }
+    Start-Sleep -Milliseconds 250
+  }
+}
 try {
-  for ($i = 0; $i -lt 60; $i++) {
-    if (-not (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue)) { break }
-    Start-Sleep -Milliseconds 500
+  Wait-PidGone $WaitPid
+  Wait-PidGone $ParentPid
+  $moved = $false
+  for ($i = 0; $i -lt 40; $i++) {
+    try {
+      Move-Item -LiteralPath $NewExe -Destination $Dest -Force
+      $moved = $true
+      break
+    } catch {
+      Start-Sleep -Milliseconds 500
+    }
   }
-  if (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) {
-    throw 'UpdateDesk is still open. Close it, then start UpdateDesk.new.exe in this folder.'
+  if (-not $moved) {
+    throw 'Could not replace UpdateDesk. Close it, then start UpdateDesk.new.exe in this folder.'
   }
-  Move-Item -LiteralPath $NewExe -Destination $Dest -Force
-  Start-Process -FilePath $Dest
+  Start-Process -FilePath $Dest -WorkingDirectory (Split-Path -Parent $Dest)
   Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 } catch {
   Add-Type -AssemblyName System.Windows.Forms
   [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'UpdateDesk') | Out-Null
 }
 """
+
+def _boot_parent_pid():
+    # The installed program's starter keeps UpdateDesk.exe locked until it exits.
+    if not getattr(sys,'frozen',False):return 0
+    parent=os.getppid()
+    if not parent or parent==os.getpid():return 0
+    import ctypes
+    kernel=ctypes.windll.kernel32
+    kernel.OpenProcess.restype=ctypes.c_void_p
+    kernel.OpenProcess.argtypes=[ctypes.c_uint,ctypes.c_bool,ctypes.c_uint]
+    kernel.QueryFullProcessImageNameW.restype=ctypes.c_bool
+    kernel.QueryFullProcessImageNameW.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_wchar_p,ctypes.POINTER(ctypes.c_ulong)]
+    kernel.CloseHandle.argtypes=[ctypes.c_void_p]
+    handle=kernel.OpenProcess(0x1000,False,parent)
+    if not handle:return 0
+    try:
+        size=ctypes.c_ulong(32768)
+        buf=ctypes.create_unicode_buffer(size.value)
+        if not kernel.QueryFullProcessImageNameW(handle,0,buf,ctypes.byref(size)):return 0
+        if Path(buf.value).name.lower()!='updatedesk.exe':return 0
+        return parent
+    finally:
+        kernel.CloseHandle(handle)
+
+def show_update_progress(got,total):
+    if not update_row.winfo_ismapped():
+        update_row.pack(fill='x',padx=18,pady=(0,6),before=log)
+    update_bar.configure(maximum=max(total,1),value=min(got,total))
+    update_label.configure(text=f'Downloading update   {got/1048576:.1f} of {total/1048576:.1f} MB')
+
+def hide_update_progress():
+    with contextlib.suppress(Exception):
+        if update_row.winfo_ismapped():update_row.pack_forget()
 
 def stage_update(blob):
     # shortcut: replaces only the installed exe after this process exits, source runs are not replaced
@@ -1917,11 +2004,16 @@ def stage_update(blob):
         with contextlib.suppress(OSError):partial.unlink()
         raise
     script=dest_dir/'apply-update.ps1'
-    script.write_text(_APPLY_PS,encoding='utf-8')
-    flags=sp.DETACHED_PROCESS|sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW
-    sp.Popen(['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(script),
-              '-WaitPid',str(os.getpid()),'-NewExe',str(staged),'-Dest',str(dest)],
-             close_fds=True,creationflags=flags)
+    script.write_text(_APPLY_PS,encoding='utf-8-sig')
+    command=['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(script),
+             '-WaitPid',str(os.getpid()),'-ParentPid',str(_boot_parent_pid()),
+             '-NewExe',str(staged),'-Dest',str(dest)]
+    flags=sp.DETACHED_PROCESS|sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW|sp.CREATE_BREAKAWAY_FROM_JOB
+    quiet=dict(close_fds=True,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    try:sp.Popen(command,creationflags=flags,**quiet)
+    except OSError:
+        flags=sp.DETACHED_PROCESS|sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW
+        sp.Popen(command,creationflags=flags,**quiet)
 
 def ask_update_token():
     try:
@@ -2049,6 +2141,12 @@ def main():
     configure_colors()
     for name in servers:show_server(name,'Unchecked')
     sort_table()
+    global update_row,update_label,update_bar
+    update_row=ttk.Frame(root)
+    update_label=ttk.Label(update_row,text='Downloading update')
+    update_label.pack(side='left')
+    update_bar=ttk.Progressbar(update_row,mode='determinate',length=420,maximum=100)
+    update_bar.pack(side='left',padx=(10,0))
     from tkinter.scrolledtext import ScrolledText
     log=ScrolledText(root,bg='#102635',fg='#d6f4ec',font=('Consolas',10),height=14,wrap='word',padx=12,pady=10)
     log.pack(fill='both',expand=True,padx=18,pady=(0,16))

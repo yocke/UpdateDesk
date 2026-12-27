@@ -1,14 +1,16 @@
 UpdateDesk
 ==========
 
-Version 1.0.6. The window title shows the same number. Change VERSION at the
+Version 1.0.7. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 On startup, UpdateDesk checks GitHub for a newer release and offers to
-download and install it. A public repository needs no token. If GitHub hides
-the releases, UpdateDesk asks for a token that can read the repository, saves
-it encrypted on this PC, and leaves it out of backups. The installed program
-closes and reopens after an install. The editable .py copy only reports the
-new release.
+download and install it. A bar shows how much of the download has arrived.
+A public repository needs no token. If GitHub hides the releases, UpdateDesk
+asks for a token that can read the repository, saves it encrypted on this PC,
+and leaves it out of backups. The installed program closes and opens again
+after an install. If it does not open, close UpdateDesk and start the Desktop
+shortcut. A copy that did not finish is UpdateDesk.new.exe in
+%LOCALAPPDATA%\UpdateDesk. The editable .py copy only reports the new release.
 
 Double-click UpdateDesk.exe. The first time, it copies itself to
 %LOCALAPPDATA%\UpdateDesk and adds a Desktop shortcut and a Start menu

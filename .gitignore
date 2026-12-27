@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+dist/
+build/
+*.spec
+servers.json
+servers.dpapi
+*.dpapi
+identity
+identity.pub

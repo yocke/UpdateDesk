@@ -1,0 +1,156 @@
+UpdateDesk
+==========
+
+Version 1.0.0. The window title shows the same number. Change VERSION at the
+top of desk.py when the program changes, then tag that number on GitHub.
+
+Double-click UpdateDesk.exe. The first time, it copies itself to
+%LOCALAPPDATA%\UpdateDesk and adds a Desktop shortcut and a Start menu
+shortcut. Python is inside that program. There is no command window. Windows
+OpenSSH must still be at %SystemRoot%\System32\OpenSSH\ssh-keygen.exe.
+The folder of .py files is only for editing. UpdateDesk.pyw opens that copy
+with no command window, using C:\Python314\pythonw.exe -I. Start.cmd does the
+same but opens a command window. Keep vendor, local_vault.py, local_store.py
+and the other files together when you run the .py copy.
+
+Getting started
+---------------
+Saved settings and keys stay in %USERPROFILE%\.ssh\updatedesk. UpdateDesk sets
+and verifies a protected folder ACL that allows only your Windows account. If
+it cannot secure the folder or its files, it reports the error and does not
+load saved servers or keys. Repair permissions on that folder, keep it private
+and do not share it or replace it with a link, then restart.
+The server list is encrypted with Windows DPAPI in servers.dpapi. An older
+plain-text servers.json is migrated on first launch and removed only after the
+encrypted copy is verified. If both files exist with different contents, or the
+encrypted file cannot be read, both are preserved and an error is shown.
+Upgrading the desktop app does not require setting up servers again. DPAPI
+files cannot be decrypted after copying them to another PC or Windows account.
+
+Use Add server and enter admin@host or admin@host:2222. The default SSH
+port is 22. Edit changes the alias, address, administrator or host key.
+Click Name or IP / Host to change the sort order.
+
+Use standard Debian or Ubuntu with Python 3.10+, APT, sudo, OpenSSH and SFTP.
+For a new server, compare the full Ed25519 fingerprint with the trusted server
+console, then type its first eight characters after "SHA256:" to confirm it.
+The typed check is case-sensitive; a wrong value or Cancel stops before login.
+Run this command on that console
+
+    ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+
+Keys marked @revoked in %USERPROFILE%\.ssh\known_hosts are rejected before
+authentication, even when a saved server pin matches that revoked key.
+
+UpdateDesk checks the restricted login first. It compares both reported
+helper SHA-256 hashes with install.py. Current installations skip admin login.
+For older or missing installations it asks for that administrator's SSH
+password directly. Saved SSH keys and the SSH agent are not used. Custom SSH configuration, jump
+hosts, interactive MFA and sudo requiring a terminal are unsupported.
+
+Use Set up selected for one server or Update setup on all for a batch.
+Each row has its own admin username. Blank rows are skipped. Usernames are
+saved in the encrypted server list. SSH and sudo passwords are prompted
+separately and not saved. A wrong password can be typed again, up to three
+times, on that server. Cancel stops without using another try.
+The app uploads install.py and identity.pub into a private temporary directory,
+runs the installer via sudo and attempts to remove the uploads on exit.
+It backs up changed managed scripts under /var/lib/aptcheck before replacement.
+A rejected key on an existing account, unrelated account or custom permissions
+require manual review. Repeat setup after resolving the reported issue.
+
+The local identity private key allows package checks, upgrades, cleanup and
+inventory on every enrolled server. Only the public key is uploaded. UpdateDesk
+protects the private key with an OpenSSH passphrase. Use at least 8 non-space
+characters and keep it in a password manager: it cannot be recovered if
+forgotten, and re-enrolling servers with a new key would be required.
+
+On first use after upgrading, an older unencrypted identity key is re-encrypted
+in place with the passphrase you choose. Its key material and identity.pub do
+not change, so existing server enrolments keep working. If migration or
+creation fails, or you cancel it, UpdateDesk does not use the unprotected key.
+The passphrase is asked for each check and for server details. UpdateDesk drops
+the unlocked key when that action finishes instead of keeping it until you close
+the app. A reboot watch keeps its own copy until monitoring ends, so the next
+check asks again while the watch continues. Install updates, preview cleanup,
+reboot, and server setup ask once. They ask a second time only while a check or
+another change is still using the key. Passwords and passphrases are entered in
+masked fields and are never saved. New keys are created passphrase-protected.
+With saved servers, the automatic startup check asks for the passphrase first
+(or offers to protect an older unencrypted key). Cancelling leaves the key
+locked and skips that startup check until you start an action yourself.
+This extra confirmation is inside the app. The same update key can still run
+checks and changes if someone uses it outside UpdateDesk.
+
+If the key is lost or was ever exposed, a server administrator must remove
+the old aptcheck installation from the affected servers before setting them
+up again with a new key. Reboots use the separate administrator login.
+
+Checking servers
+----------------
+Startup and Check all check up to four servers concurrently. A check refreshes
+APT lists, simulates upgrade and cleanup, and verifies helper hashes. It never
+installs packages, removes files, updates helpers or requests admin credentials.
+Check selected refreshes just the selected server. Normal server output
+(stdout and stderr combined) is limited to 16,000,000 bytes per operation to
+protect this PC from a malfunctioning server. Exceeding the limit fails the
+operation with an error instead of truncating it and reporting success.
+
+Green means current or successful, amber indicates available updates or cleanup,
+purple means reboot required, red indicates an error, blue indicates activity
+and gray indicates an unchecked or uncertain result. An older helper may show
+only an SSH build hint. Use setup to enable missing reporting features.
+
+OS arrows show published versions, not direct upgrade eligibility or security
+support. Ubuntu LTS servers compare only against LTS releases. The list and
+details share a one-hour cache. Failed lookups retry on a subsequent check
+after a minute. The PC requests only the relevant public URL
+
+    https://changelogs.ubuntu.com/meta-release
+    https://deb.debian.org/debian/dists/stable/Release
+
+Double-click a row to search installed packages, candidates and kernel images.
+Candidates use the last refreshed APT lists and can include held or phased
+packages. The running kernel comes from uname. A backup image is the target of
+/vmlinuz.old or /boot/vmlinuz.old if present. This cannot guarantee bootability.
+Containers may use the host kernel.
+
+Maintenance
+-----------
+Install updates acts on the selected server after confirmation. APT refreshes
+again, so versions can change. Back up first and use a maintenance window.
+Services can restart. Modified configuration files are kept on dpkg conflicts.
+A new kernel is installed only when every new package belongs to the kernel.
+Any other new package stays held back, and so does a kernel that would remove
+a package. This app never performs a distribution upgrade. Review reboot
+notices and service restarts. After this program is updated, run Update setup
+on all once so each server receives the new helper.
+
+Preview cleanup lists unused dependencies and obsolete downloads. Estimates
+use dpkg Installed-Size and APT download sizes. Actual results vary. Check
+kernel packages and dependencies of manually installed software. Keep a working
+fallback kernel. Confirm within five minutes to run the applicable autoremove
+and autoclean steps. Changed plans cancel removal. No forced kernel purge.
+
+Reboot interrupts services. Confirm the selected host and administrator, who
+must be allowed to run sudo /usr/bin/systemctl reboot. Keep the app open.
+Monitoring waits up to ten minutes, verifies a new boot ID when available,
+then checks for updates. Older helpers require an observed SSH outage followed
+by a successful login. No automatic reboot retry occurs. Stop waiting affects
+only the selected monitor and cannot cancel the restart. Other servers remain
+available. Batch operations skip restarting servers.
+
+Removing access
+---------------
+Forget removes only the local entry. To disable new key logins on the server
+
+    sudo mv /var/lib/aptcheck/.ssh/authorized_keys /var/lib/aptcheck/.ssh/disabled
+
+Wait for existing operations to finish. To uninstall, first verify these
+paths and the user belong to UpdateDesk. Then run
+
+    sudo rm /etc/sudoers.d/aptcheck
+    sudo userdel aptcheck
+    sudo rm /usr/local/sbin/aptcheck-shell /usr/local/sbin/aptcheck-run
+
+The root-owned /var/lib/aptcheck directory remains for inspection.

@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.13'
+VERSION = '1.0.14'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
@@ -206,8 +206,9 @@ class ServerDialog(simpledialog.Dialog):
         self.result=[field.get().strip() for field in self.fields]
 
 def edit_server():
-    if not table.selection():return msg.showinfo('Edit server','Select a server first.')
-    old=table.selection()[0]
+    selected=table.selection()
+    if len(selected)!=1:return msg.showinfo('Edit server','Select one server first.')
+    old=selected[0]
     previous=servers[old][2]
     try:normal,revoked=known_host_keys(*servers[old][:2])
     except Exception as exc:return msg.showerror('Could not check known_hosts',str(exc) or type(exc).__name__)
@@ -1003,8 +1004,9 @@ def setup_all():
 def enroll(existing=False):
     initial=''
     if existing:
-        if not table.selection():return msg.showinfo('Setup','Select a server first.')
-        initial=admin_for(table.selection()[0])+'@'+table.selection()[0]
+        selected=table.selection()
+        if len(selected)!=1:return msg.showinfo('Setup','Select one server first.')
+        initial=admin_for(selected[0])+'@'+selected[0]
     result=ServerDialog('Set up Debian or Ubuntu server',initial,alias_for(initial.partition('@')[2])).result
     if not result:return
     value,alias=result
@@ -1205,8 +1207,9 @@ waiting=set()
 foreground=False
 
 def selected_reboot():
-    selection=table.selection()
-    return selection[0] if selection and selection[0] in reboots else None
+    for name in table.selection():
+        if name in reboots:return name
+    return None
 
 def refresh_controls(*args):
     name=selected_reboot()
@@ -1484,7 +1487,9 @@ def start(action,all_hosts=False,startup=False):
     if any(n in reboots for n in names):return
     if not names:return msg.showinfo('Servers','Add or select an available server first.')
     if not key.exists():return msg.showinfo('SSH','Create the SSH key first.')
-    if action=='upgrade' and not msg.askyesno('Install updates','Install current upgrades on '+names[0]+'? Services may restart. Keep this window open.'):return
+    if action=='upgrade':
+        target=names[0] if len(names)==1 else str(len(names))+' selected servers'
+        if not msg.askyesno('Install updates','Install current upgrades on '+target+'? Services may restart. Keep this window open.'):return
     try:
         if action in ('upgrade','cleanup'):private=authorize_change('Enter the update-key passphrase again before changing this server.')
         else:private=get_master_key()
@@ -2132,12 +2137,12 @@ BUTTON_TIPS={
     'Set up selected':'Set up the selected server again, or replace its helper. You confirm first. The administrator password is asked once and is also used for sudo if the helper must change.',
     'Update setup on all':'Refresh the helper on every saved server. UpdateDesk asks for each administrator name, then for a password only when that server needs a new helper.',
     'Edit':'Change the address, display name, saved fingerprint, or administrator name for the selected server. This updates the list on this PC and does not connect.',
-    'Forget':'Remove the selected server from this PC. UpdateDesk asks first. The limited login on the server is left in place.',
+    'Forget':'Remove each selected server from this PC. UpdateDesk asks once per server. The limited login on the server is left in place.',
     'Save backup':'Save the update key and the server list into one file for another PC or a new Windows install. Passwords are not included. You need the update-key passphrase.',
     'Check all':'Look for updates on every saved server. Nothing is installed or removed.',
-    'Check selected':'Look for updates on the selected server only. Nothing is installed or removed.',
-    'Install updates':'Install waiting updates on the selected server after you confirm. Services there may restart. A new kernel is added only when every new package belongs to the kernel.',
-    'Preview cleanup':'Show unused packages and old downloads on the selected server. Nothing is removed until you confirm. That list expires after five minutes.',
+    'Check selected':'Look for updates on the selected servers. Hold Shift and click to select several. Nothing is installed or removed.',
+    'Install updates':'Install waiting updates on the selected servers after you confirm. Services there may restart. A new kernel is added only when every new package belongs to the kernel.',
+    'Preview cleanup':'Show unused packages and old downloads on each selected server. Nothing is removed until you confirm. That list expires after five minutes.',
     'Reboot':'Restart the selected server after you confirm. UpdateDesk asks for the administrator password, watches for up to ten minutes, then checks for updates again.',
     'Restore backup':'Load a backup file onto this PC. You type the same update-key passphrase. If this PC already has a key or server list, UpdateDesk asks before it replaces them.',
     'Stop waiting':'Stop watching the restart of the selected server. The restart on the server continues. Other servers are not affected.',
@@ -2279,7 +2284,7 @@ def main():
     attach_tip(stop_button,BUTTON_TIPS['Stop waiting'])
     stop_button.grid(row=1,column=6,padx=(0,6),pady=2,sticky='w')
     stop_button.grid_remove()
-    table=ttk.Treeview(root,columns=('name','ip','os','helper','cleanup','status'),show='headings',selectmode='browse',height=7)
+    table=ttk.Treeview(root,columns=('name','ip','os','helper','cleanup','status'),show='headings',selectmode='extended',height=7)
     for col,w in [('name',145),('ip',160),('os',290),('helper',135),('cleanup',225),('status',330)]:
         table.heading(col,text='OS  ·  Installed → Newer' if col=='os' else col.capitalize(),anchor='w')
         table.column(col,width=w,minwidth={'os':265,'helper':125,'cleanup':195}.get(col,55))

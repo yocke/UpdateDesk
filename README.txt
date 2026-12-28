@@ -1,7 +1,7 @@
 UpdateDesk
 ==========
 
-Version 1.0.13. The window title shows the same number. Change VERSION at the
+Version 1.0.14. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 On startup, UpdateDesk checks GitHub for a newer release and offers to
 download and install it. A bar shows how much of the download has arrived.
@@ -117,7 +117,7 @@ Checking servers
 Startup and Check all check up to four servers concurrently. A check refreshes
 APT lists, simulates upgrade and cleanup, and verifies helper hashes. It never
 installs packages, removes files, updates helpers or requests admin credentials.
-Check selected refreshes just the selected server. Normal server output
+Check selected refreshes the selected servers. Hold Shift and click to select several. Ctrl-click adds or removes one. Edit, setup and reboot still use one server. Normal server output
 (stdout and stderr combined) is limited to 16,000,000 bytes per operation to
 protect this PC from a malfunctioning server. Exceeding the limit fails the
 operation with an error instead of truncating it and reporting success.

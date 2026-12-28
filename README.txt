@@ -1,10 +1,12 @@
 UpdateDesk
 ==========
 
-Version 1.0.8. The window title shows the same number. Change VERSION at the
+Version 1.0.9. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 On startup, UpdateDesk checks GitHub for a newer release and offers to
 download and install it. A bar shows how much of the download has arrived.
+If the passphrase window is open, UpdateDesk closes it and continues the
+update. The passphrase is asked again the next time the program opens.
 A public repository needs no token. If GitHub hides the releases, UpdateDesk
 asks for a token that can read the repository, saves it encrypted on this PC,
 and leaves it out of backups. The installed program closes and opens again

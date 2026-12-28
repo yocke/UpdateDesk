@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.8'
+VERSION = '1.0.9'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
@@ -1316,7 +1316,7 @@ def poll():
                     hide_update_progress()
                     msg.showerror('UpdateDesk update',str(exc) or type(exc).__name__)
                     continue
-                root.quit()
+                root.after(100,finish_app_update)
                 continue
             if entry[0]=='prompt':
                 _,title,label,confirm,masked,reply=entry
@@ -1491,7 +1491,8 @@ def start(action,all_hosts=False,startup=False):
     except Exception as exc:
         reason=str(exc) or type(exc).__name__
         if startup:
-            write('Startup check skipped. '+reason)
+            if _update_closing:write('Passphrase window closed so the update can continue.')
+            else:write('Startup check skipped. '+reason)
             return
         if reason in ('Cancelled.','Update key is locked.'):return
         return msg.showerror('Unlock SSH key',reason)
@@ -1737,6 +1738,44 @@ _ASSET_HOSTS=frozenset({
     'github.com','api.github.com','objects.githubusercontent.com',
     'release-assets.githubusercontent.com','github-releases.githubusercontent.com'})
 _update_auth=[]
+_update_closing=False
+_update_wait_logged=False
+_UNLOCK_TITLES=frozenset({'Unlock update key','Confirm update key'})
+
+def _grab_toplevel():
+    try:current=root.grab_current()
+    except Exception:return None
+    if not current:return None
+    try:top=current.winfo_toplevel()
+    except Exception:return None
+    if top is None or top is root:return None
+    try:
+        if not int(top.winfo_exists()):return None
+    except Exception:return None
+    return top
+
+def dismiss_blocking_dialogs(unlock_only=True):
+    # shortcut: destroys at most 6 grabbed windows, a dialog we did not open stays up
+    global _update_closing
+    closed=False
+    for _ in range(6):
+        top=_grab_toplevel()
+        if top is None:break
+        try:title=top.title()
+        except Exception:title=''
+        if unlock_only and title not in _UNLOCK_TITLES:break
+        if title in _UNLOCK_TITLES:_update_closing=True
+        with contextlib.suppress(Exception):top.destroy()
+        closed=True
+    return closed
+
+def finish_app_update(tries=0):
+    # root.quit inside a passphrase dialog only ends that dialog, so the program stays open.
+    if _grab_toplevel() is not None and tries<6:
+        dismiss_blocking_dialogs(False)
+        root.after(100,lambda n=tries+1:finish_app_update(n))
+        return
+    root.quit()
 
 def parse_app_version(text):
     text=str(text).strip()
@@ -1893,12 +1932,26 @@ def app_update_worker(token):
         return
     events.put(('app-update',)+found)
 
-def present_app_update(tag,url,size):
+def present_app_update(tag,url,size,deferred=False):
+    global _update_closing,_update_wait_logged
     if not _update_auth:return
+    if _grab_toplevel() is not None:
+        # Asking under the passphrase window makes Cancel look like No and traps the later quit.
+        if dismiss_blocking_dialogs(True) or not deferred:
+            root.after(150,lambda t=tag,u=url,n=size:present_app_update(t,u,n,True))
+            return
+        if not _update_wait_logged:
+            _update_wait_logged=True
+            with contextlib.suppress(Exception):
+                write('Close the open window so the UpdateDesk update can continue.')
+        root.after(500,lambda t=tag,u=url,n=size:present_app_update(t,u,n,True))
+        return
+    _update_wait_logged=False
     if not msg.askyesno('UpdateDesk update',
             f'UpdateDesk {tag} is available. You have {VERSION}.\n\nDownload and install it now?\nUpdateDesk will close and reopen.',
             default='no'):
         _update_auth.clear()
+        _update_closing=False
         return
     if not getattr(sys,'frozen',False):
         _update_auth.clear()

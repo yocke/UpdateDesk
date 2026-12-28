@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.10'
+VERSION = '1.0.11'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
@@ -1775,7 +1775,8 @@ def finish_app_update(tries=0):
         dismiss_blocking_dialogs(False)
         root.after(100,lambda n=tries+1:finish_app_update(n))
         return
-    root.quit()
+    # quit() leaves a running check alive, and that keeps UpdateDesk.exe locked so the new one never starts.
+    os._exit(0)
 
 def parse_app_version(text):
     text=str(text).strip()
@@ -1997,7 +1998,9 @@ try {
     }
   }
   if (-not $moved) {
-    throw 'Could not replace UpdateDesk. Close it, then start UpdateDesk.new.exe in this folder.'
+    Start-Process -FilePath $NewExe -WorkingDirectory (Split-Path -Parent $NewExe)
+    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+    return
   }
   Start-Process -FilePath $Dest -WorkingDirectory (Split-Path -Parent $Dest)
   Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue

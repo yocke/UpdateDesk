@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.1.0'
+VERSION = '1.1.1'
 BLACK,INK,FIELD,ACCENT='#000000','#f3f3f3','#141414','#1f6f6a'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
@@ -2108,13 +2108,15 @@ function Remove-ExactDir([string]$Path, [string]$Expected) {
   $full = Full $Path
   $want = Full $Expected
   if (-not $full -or $full.ToLowerInvariant() -ne $want.ToLowerInvariant()) { return }
+  $reason = $null
   for ($i = 0; $i -lt 40; $i++) {
     if (-not (Test-Path -LiteralPath $full)) { return }
     try {
       Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop
       return
-    } catch { Start-Sleep -Milliseconds 500 }
+    } catch { $reason = $_.Exception.Message; Start-Sleep -Milliseconds 500 }
   }
+  if ($reason) { throw "Could not delete ${full}. $reason" }
   throw "Could not delete $full"
 }
 function Remove-ExactLink([string]$Path) {
@@ -2129,6 +2131,8 @@ function Remove-ExactLink([string]$Path) {
   if (Test-Path -LiteralPath $full) { Remove-Item -LiteralPath $full -Force }
 }
 try {
+  # The shortcut starts in the install folder. Leave it or Windows will not delete that folder.
+  Set-Location -LiteralPath ([IO.Path]::GetTempPath())
   Wait-PidGone $WaitPid
   Wait-PidGone $ParentPid
   Remove-ExactDir $InstallDir (Join-Path $env:LOCALAPPDATA 'UpdateDesk')
@@ -2316,7 +2320,7 @@ def begin_local_uninstall(wipe):
              '-InstallDir',str(install),'-DesktopLink',str(desktop),'-StartLink',str(start),
              '-SettingsDir',str(base if wipe else '')]
     flags=sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW|sp.CREATE_BREAKAWAY_FROM_JOB
-    quiet=dict(close_fds=True,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    quiet=dict(cwd=str(script.parent),close_fds=True,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
     try:
         try:sp.Popen(command,creationflags=flags,**quiet)
         except OSError:

@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.9'
+VERSION = '1.0.10'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
@@ -2161,29 +2161,40 @@ def _cancel_hide():
     with contextlib.suppress(Exception):root.after_cancel(_tip_hide)
     _tip_hide=None
 
+def tip_origin(x,y,widget_h,tip_w,tip_h,bounds_w,bounds_h):
+    left,top=x,y+widget_h+6
+    if left+tip_w>bounds_w-8:left=max(8,bounds_w-tip_w-8)
+    if top+tip_h>bounds_h-8:top=max(8,y-tip_h-6)
+    return left,top
+
+def _widget_in_window(widget):
+    # Screen coordinates jump to the primary monitor. Offsets inside the window do not.
+    x=y=0
+    current=widget
+    while current is not root:
+        x+=current.winfo_x()
+        y+=current.winfo_y()
+        name=current.winfo_parent()
+        if not name:break
+        current=current.nametowidget(name)
+    return x,y
+
 def show_tip(widget,text):
     global _tip
     hide_tip()
     if not widget.winfo_exists():return
-    tip=tk.Toplevel(widget)
-    tip.wm_overrideredirect(True)
-    with contextlib.suppress(Exception):tip.attributes('-topmost',True)
-    frame=tk.Frame(tip,bg='#1f6f6a',padx=1,pady=1)
-    frame.pack()
-    label=tk.Label(frame,text=text,justify='left',bg='#f4fffc',fg='#14302c',
+    tip=tk.Frame(root,bg='#1f6f6a',padx=1,pady=1)
+    label=tk.Label(tip,text=text,justify='left',bg='#f4fffc',fg='#14302c',
                    font=('Segoe UI',9),wraplength=340,padx=10,pady=7)
     label.pack()
-    for part in (tip,frame,label):
+    for part in (tip,label):
         part.bind('<Enter>',lambda _e:_cancel_hide())
         part.bind('<Leave>',lambda _e:_schedule_hide())
     tip.update_idletasks()
-    x=widget.winfo_rootx()
-    y=widget.winfo_rooty()+widget.winfo_height()+6
-    width,height=tip.winfo_width(),tip.winfo_height()
-    screen_w,screen_h=tip.winfo_screenwidth(),tip.winfo_screenheight()
-    if x+width>screen_w-8:x=max(8,screen_w-width-8)
-    if y+height>screen_h-8:y=max(8,widget.winfo_rooty()-height-6)
-    tip.wm_geometry(f'+{x}+{y}')
+    x,y=_widget_in_window(widget)
+    x,y=tip_origin(x,y,widget.winfo_height(),tip.winfo_reqwidth(),tip.winfo_reqheight(),root.winfo_width(),root.winfo_height())
+    tip.place(x=x,y=y)
+    tip.lift()
     _tip=tip
 
 def attach_tip(widget,text):

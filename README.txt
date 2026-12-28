@@ -1,7 +1,7 @@
 UpdateDesk
 ==========
 
-Version 1.0.9. The window title shows the same number. Change VERSION at the
+Version 1.0.10. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 On startup, UpdateDesk checks GitHub for a newer release and offers to
 download and install it. A bar shows how much of the download has arrived.
@@ -16,7 +16,8 @@ shortcut. A copy that did not finish is UpdateDesk.new.exe in
 
 Double-click UpdateDesk.exe. The first time, it copies itself to
 %LOCALAPPDATA%\UpdateDesk and adds a Desktop shortcut and a Start menu
-shortcut. Rest the pointer on a button to read what it does.
+shortcut. Rest the pointer on a button to read what it does. That note stays
+beside the button when the window is on another screen.
 Python is inside that program, and so is the small OpenSSH tool
 the program uses to read known_hosts. There is no command window, and a
 first install does not need a separate Python or OpenSSH setup. The folder

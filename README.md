@@ -2,7 +2,7 @@
 
 UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windows PC. Each server gets one limited login. The private key stays on your PC.
 
-![UpdateDesk 1.0.9](screenshot.png)
+![UpdateDesk 1.0.10](screenshot.png)
 
 ## Install
 
@@ -10,7 +10,7 @@ UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windo
 2. Double-click it. The first time, it copies itself into your local AppData folder and adds a Desktop shortcut and a Start menu shortcut.
 3. Close UpdateDesk before you replace the program, or the copy cannot finish.
 
-Rest the pointer on a button. A small note explains what that button does.
+Rest the pointer on a button. A small note explains what that button does. The note stays beside that button when the window is on another screen.
 
 Python is inside the program. A first install does not need a separate Python or OpenSSH setup. Windows may warn because the program is not signed. Choose More info, then Run anyway.
 
@@ -46,6 +46,6 @@ Set up selected and Update setup on all ask for the administrator password once.
 
 ## Version
 
-The window title shows the version. This copy is 1.0.9. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
+The window title shows the version. This copy is 1.0.10. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
 
 Longer notes are in [README.txt](README.txt).

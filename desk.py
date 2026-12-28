@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.11'
+VERSION = '1.0.12'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
@@ -455,7 +455,7 @@ def get_master_key():
         else:
             for attempt in range(3):
                 try:
-                    passphrase=prompt('Unlock update key','Enter the passphrase for '+str(key)+('. Wrong passphrase, try again.' if attempt else ''),masked=True)
+                    passphrase=prompt('Unlock update key','Enter the passphrase for the update key.'+('. Wrong passphrase, try again.' if attempt else ''),masked=True)
                 except RuntimeError as exc:
                     if str(exc)=='Cancelled.':raise RuntimeError('Update key is locked.') from None
                     raise

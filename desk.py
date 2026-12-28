@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.12'
+VERSION = '1.0.13'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
@@ -2061,14 +2061,16 @@ def stage_update(blob):
         raise
     script=dest_dir/'apply-update.ps1'
     script.write_text(_APPLY_PS,encoding='utf-8-sig')
-    command=['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(script),
+    # DETACHED_PROCESS starts PowerShell and exits before the script runs, so the new exe is never swapped in.
+    powershell=Path(os.environ.get('SystemRoot') or r'C:\Windows')/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+    command=[str(powershell) if powershell.is_file() else 'powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(script),
              '-WaitPid',str(os.getpid()),'-ParentPid',str(_boot_parent_pid()),
              '-NewExe',str(staged),'-Dest',str(dest)]
-    flags=sp.DETACHED_PROCESS|sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW|sp.CREATE_BREAKAWAY_FROM_JOB
+    flags=sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW|sp.CREATE_BREAKAWAY_FROM_JOB
     quiet=dict(close_fds=True,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
     try:sp.Popen(command,creationflags=flags,**quiet)
     except OSError:
-        flags=sp.DETACHED_PROCESS|sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW
+        flags=sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW
         sp.Popen(command,creationflags=flags,**quiet)
 
 def ask_update_token():

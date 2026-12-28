@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """Run once as administrator on a standard Debian or Ubuntu server."""
-import os, sys, re, subprocess as sp, tempfile, pathlib
+import os, sys, re, stat, subprocess as sp, tempfile, pathlib
 P = pathlib.Path
 USER = "aptcheck"
 HOME = P("/var/lib/aptcheck")
@@ -234,11 +234,180 @@ cleanup_status()
 if os.path.exists('/var/run/reboot-required'):
     print('Reboot required. Contact the administrator.')
 """
+OLD_RULE=f'{USER} ALL=(root) NOPASSWD: {RUN} check, {RUN} upgrade\n'
+NEW_RULE=OLD_RULE.rstrip()+f', {RUN} cleanup\n'
+HELPER_ACTIONS={'check','upgrade','cleanup'}
+def managed_sudoers(text):
+    # Missing file, the current rule, or an older rule that only allows aptcheck-run.
+    if text is None or text in (OLD_RULE,NEW_RULE):return True
+    if not text.endswith('\n') or '\n' in text[:-1]:return False
+    prefix=f'{USER} ALL=(root) NOPASSWD: '
+    if not text.startswith(prefix):return False
+    seen=set()
+    for part in text[len(prefix):-1].split(','):
+        command,sep,action=part.strip().rpartition(' ')
+        if not sep or command!=RUN or action not in HELPER_ACTIONS or action in seen:return False
+        seen.add(action)
+    return bool(seen)
+def managed_key_line(text):
+    # None means the key file is absent. One restricted Ed25519 line, with an optional short comment.
+    if text is None:return True
+    if not text.endswith('\n'):return False
+    lines=text.splitlines()
+    if len(lines)!=1:return False
+    prefix='restrict,command="gateway" ssh-ed25519 '
+    if not lines[0].startswith(prefix):return False
+    keypart,_,comment=lines[0][len(prefix):].partition(' ')
+    if not re.fullmatch(r'[A-Za-z0-9+/]+=*',keypart):return False
+    return not comment or bool(re.fullmatch(r'[A-Za-z0-9_.:@+-]+',comment))
+def plan_owned_tree(root):
+    # Lists one real directory. A symlink is recorded for unlinking and is not followed.
+    root=P(root)
+    if os.path.islink(root):raise OSError('refusing a symlink')
+    expected=os.path.realpath(root)
+    if P(expected).parent==P(expected):raise OSError('refusing the root directory')
+    root_dev=os.lstat(root).st_dev
+    def inside(path):
+        try:return os.path.commonpath([os.path.realpath(path),expected])==expected
+        except ValueError:return False
+    if not inside(root) or os.lstat(root).st_dev!=root_dev:raise OSError('path escaped the helper folder')
+    files=[]
+    dirs=[]
+    for dirpath,dirnames,filenames in os.walk(root,topdown=True,followlinks=False):
+        if not inside(dirpath) or os.lstat(dirpath).st_dev!=root_dev:raise OSError('path escaped the helper folder')
+        kept=[]
+        for name in dirnames:
+            item=os.path.join(dirpath,name)
+            if os.path.islink(item):
+                files.append(item)
+                continue
+            if not inside(item) or os.lstat(item).st_dev!=root_dev:raise OSError('path escaped the helper folder')
+            kept.append(name)
+            dirs.append(item)
+        dirnames[:]=kept
+        for name in filenames:
+            item=os.path.join(dirpath,name)
+            if os.path.islink(item):
+                files.append(item)
+                continue
+            st=os.lstat(item)
+            if st.st_dev!=root_dev or not inside(item) or stat.S_ISDIR(st.st_mode):
+                raise OSError('refusing a special file in the helper folder')
+            files.append(item)
+    dirs.sort(key=lambda path:path.count(os.sep),reverse=True)
+    return files,dirs,root_dev
+def remove_owned_tree(root):
+    root=P(root)
+    if not os.path.lexists(root):return
+    files,dirs,root_dev=plan_owned_tree(root)
+    for item in files:
+        if not os.path.lexists(item):continue
+        if not os.path.islink(item):
+            st=os.lstat(item)
+            if st.st_dev!=root_dev or stat.S_ISDIR(st.st_mode):raise OSError('refusing a path outside the helper folder')
+        os.unlink(item)
+    for item in dirs:
+        if not os.path.lexists(item):continue
+        if os.path.islink(item):
+            os.unlink(item)
+            continue
+        if os.lstat(item).st_dev!=root_dev:raise OSError('refusing a path outside the helper folder')
+        os.rmdir(item)
+    if os.path.islink(root) or os.lstat(root).st_dev!=root_dev:raise OSError('refusing a path outside the helper folder')
+    os.rmdir(root)
+def remove_mail_spool(uid):
+    allowed={0}
+    if uid:allowed.add(uid)
+    for path in (P('/var/mail')/USER,P('/var/spool/mail')/USER):
+        if not os.path.lexists(path) or os.path.islink(path):continue
+        st=os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_uid not in allowed:continue
+        os.remove(path)
+def removal_refusal(account,sudoers,auth,unsafe):
+    # account is None or (home, shell, uid). unsafe names paths that are not the expected root-owned file or directory.
+    if account is None:
+        return 'absent' if sudoers is None and auth is None and not unsafe else 'Unrecognized installation files. No changes made.'
+    home,shell,uid=account
+    # passwd stores a POSIX path; str(Path) on Windows is not that path
+    if home!=HOME.as_posix() or shell!=SHELL or not uid:
+        return 'Unrecognized account. No changes made.'
+    if unsafe:return 'Unsafe installation path. No changes made.'
+    if not managed_sudoers(sudoers):return 'Custom permissions found. No changes made.'
+    if not managed_key_line(auth):return 'Custom key found. No changes made.'
+    return ''
+def orphan_refusal(paths,sudoers,auth,home_link,home_real):
+    # The account is already gone. Missing managed files are fine. Anything else stays untouched.
+    if all(value=='missing' for value in paths.values()):return 'absent'
+    for name,value in paths.items():
+        if value=='missing':continue
+        if value!=('dir' if name in ('home','ssh') else 'file'):
+            return 'Unrecognized installation files. No changes made.'
+    if not managed_sudoers(sudoers) or not managed_key_line(auth):
+        return 'Unrecognized installation files. No changes made.'
+    if paths.get('home')!='missing' and (home_link or home_real!=HOME.as_posix()):
+        return 'Unrecognized installation files. No changes made.'
+    return ''
+def remove_managed():
+    import pwd
+    try:account=pwd.getpwnam(USER)
+    except KeyError:account=None
+    info=None if account is None else (account.pw_dir,account.pw_shell,account.pw_uid)
+    uid=None if account is None else account.pw_uid
+    def kind(path):
+        path=P(path)
+        if not os.path.lexists(path):return 'missing'
+        if path.is_symlink() or not path.exists():return 'unsafe'
+        st=path.stat()
+        if st.st_uid or st.st_mode & 0o022:return 'unsafe'
+        return 'dir' if path.is_dir() and not path.is_file() else 'file' if path.is_file() else 'unsafe'
+    paths={'home':kind(HOME),'ssh':kind(HOME/'.ssh'),'auth':kind(HOME/'.ssh/authorized_keys'),
+           'shell':kind(SHELL),'run':kind(RUN),'rule':kind('/etc/sudoers.d/aptcheck')}
+    rule=P('/etc/sudoers.d/aptcheck')
+    auth_path=HOME/'.ssh/authorized_keys'
+    sudoers=rule.read_text() if paths['rule']=='file' else None
+    auth=auth_path.read_text() if paths['auth']=='file' else None
+    if info is None:
+        home_real=os.path.realpath(HOME) if os.path.lexists(HOME) and not os.path.islink(HOME) else ''
+        reason=orphan_refusal(paths,sudoers,auth,os.path.islink(HOME),home_real)
+    else:
+        unsafe=[name for name,value in paths.items()
+                if not (name in ('shell','run') and value=='missing')
+                and value!=('dir' if name in ('home','ssh') else 'file')]
+        reason=removal_refusal(info,sudoers,auth,unsafe)
+    if reason=='absent':
+        print('Helper already absent.')
+        return
+    if reason:sys.exit(reason)
+    if os.path.lexists(HOME):
+        if os.path.islink(HOME) or os.path.realpath(HOME)!=HOME.as_posix():
+            sys.exit('Unsafe installation path. No changes made.')
+        try:plan_owned_tree(HOME)
+        except OSError:sys.exit('Unsafe installation path. No changes made.')
+    if info is not None:
+        try:run('userdel',USER)
+        except sp.CalledProcessError:sys.exit('Could not remove the aptcheck user. No files were deleted.')
+    try:
+        for path in (rule,P(SHELL),P(RUN)):
+            if not os.path.lexists(path):continue
+            if os.path.islink(path) or not os.path.isfile(path):raise OSError('refusing to delete a redirected helper file')
+            os.remove(path)
+        if os.path.lexists(HOME):remove_owned_tree(HOME)
+        remove_mail_spool(uid)
+        try:run('groupdel',USER)
+        except (sp.CalledProcessError,OSError):pass
+    except OSError as exc:
+        detail=str(exc) or type(exc).__name__
+        if info is None:sys.exit('A helper file could not be deleted: '+detail)
+        sys.exit('The aptcheck user was removed, but a helper file could not be deleted: '+detail)
+    print('Removed the aptcheck user, helper scripts, and /var/lib/aptcheck.')
 def run(*args):
     sp.run(args, check=True)
 def main():
     if os.geteuid() or len(sys.argv)!=2:
         sys.exit('Use sudo /usr/bin/python3 -I install.py public-key.pub')
+    if sys.argv[1]=='--remove':
+        remove_managed()
+        return
     import shutil
     os.environ['PATH']='/usr/sbin:/usr/bin:/sbin:/bin'
     missing=[tool for tool in ('apt-get','sudo','visudo','useradd','ssh-keygen','install') if not shutil.which(tool)]

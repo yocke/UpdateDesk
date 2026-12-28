@@ -27,9 +27,12 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.14'
+VERSION = '1.1.0'
+BLACK,INK,FIELD,ACCENT='#000000','#f3f3f3','#141414','#1f6f6a'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
+list_revealed=True
+table=None
 def execute(args):
     if not SSH_KEYGEN.is_file():raise RuntimeError('Windows OpenSSH key tool was not found at '+str(SSH_KEYGEN))
     return sp.run(args,cwd=SSH_KEYGEN.parent,capture_output=True,text=True,encoding='utf8',
@@ -115,7 +118,19 @@ def sort_table(field=None):
     for i,name in enumerate(sorted(table.get_children(),key=order_key,reverse=descending)):
         table.move(name,'',i)
 
+def reveal_servers():
+    global list_revealed
+    if list_revealed or table is None:return
+    list_revealed=True
+    for name in list(servers):
+        if not table.exists(name):show_server(name,'Unchecked')
+    sort_table()
+
+def _note_unlock():
+    if threading.current_thread() is threading.main_thread():reveal_servers()
+
 def show_server(name,state):
+    if not list_revealed:return
     os_label=table.set(name,'os') if table.exists(name) else 'Unknown'
     helper=table.set(name,'helper') if table.exists(name) and state!='Unchecked' else 'Unchecked'
     cleanup=table.set(name,'cleanup') if table.exists(name) and state!='Unchecked' else 'Unchecked'
@@ -140,7 +155,7 @@ class AdminDialog(simpledialog.Dialog):
         ttk.Label(parent,text='Enter usernames only. Blank rows are skipped. Passwords are never saved.').pack(anchor='w',pady=6)
         panel=ttk.Frame(parent)
         panel.pack(fill='both',expand=True)
-        canvas=tk.Canvas(panel,highlightthickness=0)
+        canvas=tk.Canvas(panel,highlightthickness=0,bg=BLACK,highlightbackground=BLACK)
         scrollbar=ttk.Scrollbar(panel,command=canvas.yview)
         scrollbar.pack(side='right',fill='y')
         canvas.configure(yscrollcommand=scrollbar.set)
@@ -425,14 +440,19 @@ def create_master_key():
             for temp in (temp_key,temp_pub):
                 with contextlib.suppress(OSError):temp.unlink()
         _master_key=loaded
+        _note_unlock()
         return loaded
 
 def get_master_key():
     global _master_key
     cached=_master_key
-    if cached is not None:return cached
+    if cached is not None:
+        _note_unlock()
+        return cached
     with _key_operation():
-        if _master_key is not None:return _master_key
+        if _master_key is not None:
+            _note_unlock()
+            return _master_key
         if not key.is_file():raise RuntimeError('SSH key missing at '+str(key))
         try:restrict_folder(base)
         except Exception as exc:
@@ -470,6 +490,7 @@ def get_master_key():
                     expected.encode('ascii'),private.get_base64().encode('ascii')):
                 raise RuntimeError('Key mismatch: identity.pub does not match identity. Restore the matching public key or re-enroll servers.')
         _master_key=private
+        _note_unlock()
         return private
 
 def authorize_change(label):
@@ -625,6 +646,8 @@ def _busy_backup():
     return False
 
 def _refresh_restored():
+    global list_revealed
+    list_revealed=True
     for item in table.get_children():table.delete(item)
     for name in servers:show_server(name,'Unchecked')
     sort_table()
@@ -1048,7 +1071,15 @@ def enroll(existing=False):
     set_busy(True)
     threading.Thread(target=setup,args=(user,host,port,alias,private)).start()
 
-COLORS={
+DARK_CELLS={
+    'ok':('#123528','#b6f0d0','Current'),
+    'update':('#3a2c0c','#f3d48a','Update needed'),
+    'reboot':('#2a1848','#dcc8ff','Reboot required'),
+    'error':('#3a1418','#ffc1c4','Error'),
+    'busy':('#10283f','#c5ddff','In progress'),
+    'unknown':('#1c1f24','#d0d4dc','Unverified')
+}
+LIGHT_CELLS={
     'ok':('#DDF5E8','#095B39','Current'),
     'update':('#FFF0C7','#814400','Update needed'),
     'reboot':('#EDE4FF','#5B279B','Reboot required'),
@@ -1056,6 +1087,17 @@ COLORS={
     'busy':('#DBEEFF','#124F87','In progress'),
     'unknown':('#EBEFF4','#465367','Unverified')
 }
+THEMES={
+    'dark':{'bg':'#000000','ink':'#f3f3f3','field':'#141414','accent':'#1f6f6a','button':'#1c1c1c','edge':'#333333',
+            'head':'#161616','scroll':'#2a2a2a','press':'#2c2c2c','disabled':'#111111','dim':'#8d8d8d','cells':DARK_CELLS,'caption':1},
+    'light':{'bg':'#ffffff','ink':'#1b1b1b','field':'#ffffff','accent':'#1f6f6a','button':'#f2f2f2','edge':'#d0d0d0',
+             'head':'#f7f7f7','scroll':'#cfcfcf','press':'#e4e4e4','disabled':'#eeeeee','dim':'#6d6d6d','cells':LIGHT_CELLS,'caption':0},
+}
+COLORS=dict(DARK_CELLS)
+theme_name='dark'
+theme_button=None
+legend_chips=[]
+_caption_bound=False
 
 def cell_tone(col,value):
     if col=='os':
@@ -1096,9 +1138,22 @@ def configure_colors():
     table.configure(style='Servers.Treeview')
     legend=ttk.Frame(root)
     legend.pack(fill='x',padx=18,pady=(0,8))
+    legend_chips.clear()
     for tone,(bg,fg,label) in COLORS.items():
         table.tag_configure(tone,background=bg,foreground=fg)
-        tk.Label(legend,text=label,bg=bg,fg=fg,padx=8,pady=2).pack(side='left',padx=(0,5))
+        chip=tk.Label(legend,text=label,bg=bg,fg=fg,padx=8,pady=2)
+        chip.pack(side='left',padx=(0,5))
+        legend_chips.append((tone,chip))
+
+def recolor_status():
+    if not cell_colors:return
+    for tone,(bg,fg,_label) in COLORS.items():
+        table.tag_configure(tone,background=bg,foreground=fg)
+    for tone,chip in legend_chips:
+        bg,fg,_label=COLORS[tone]
+        chip.configure(bg=bg,fg=fg)
+    for name in table.get_children():
+        for col in ('os','helper','cleanup','status'):color_cell(name,col)
 
 def status(code,out,action='check'):
     if code:return diagnose(code,out)
@@ -1187,7 +1242,7 @@ class CleanupReview(simpledialog.Dialog):
     def body(self,parent):
         from tkinter.scrolledtext import ScrolledText
         ttk.Label(parent,text='Review the items APT would remove. Cached downloads are not installed packages.').pack(anchor='w')
-        view=ScrolledText(parent,width=82,height=18,wrap='word')
+        view=ScrolledText(parent,width=82,height=18,wrap='word',bg=BLACK,fg=INK,insertbackground=INK)
         view.pack(pady=8)
         view.insert('end',self.preview)
         view.configure(state='disabled')
@@ -1308,6 +1363,14 @@ def poll():
                 try:present_app_update(tag,url,size)
                 except Exception as exc:
                     write('Update check: '+(str(exc) or type(exc).__name__))
+                continue
+            if entry[0]=='uninstall-local':
+                set_busy(False)
+                begin_local_uninstall(entry[1])
+                continue
+            if entry[0]=='uninstall-stop':
+                set_busy(False)
+                write('UpdateDesk was left on this PC. Helper changes that already finished stay as they are.')
                 continue
             if entry[0]=='app-update-ready':
                 try:
@@ -1483,6 +1546,20 @@ def reboot_worker(name,host,port,pin,user,stop_monitor,private):
 
 
 def start(action,all_hosts=False,startup=False):
+    # A hidden list has no rows yet. Ask for the passphrase before Check all can see the saved servers.
+    if not list_revealed and servers and table is not None and not table.get_children():
+        if not key.is_file():
+            write('Startup check skipped. SSH key missing at '+str(key))
+            return
+        try:get_master_key()
+        except Exception as exc:
+            reason=str(exc) or type(exc).__name__
+            if startup or _update_closing:
+                if _update_closing:write('Passphrase window closed so the update can continue.')
+                else:write('Startup check skipped. '+reason)
+            elif reason in ('Cancelled.','Update key is locked.'):return
+            else:msg.showerror('Unlock SSH key',reason)
+            return
     names=available_servers() if all_hosts else table.selection()
     if any(n in reboots for n in names):return
     if not names:return msg.showinfo('Servers','Add or select an available server first.')
@@ -2014,6 +2091,56 @@ try {
   [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'UpdateDesk') | Out-Null
 }
 """
+_REMOVE_PS="""param([int]$WaitPid, [int]$ParentPid, [string]$InstallDir, [string]$DesktopLink, [string]$StartLink, [string]$SettingsDir)
+$ErrorActionPreference = 'Stop'
+function Wait-PidGone([int]$ProcId) {
+  if ($ProcId -le 0) { return }
+  for ($i = 0; $i -lt 80; $i++) {
+    if (-not (Get-Process -Id $ProcId -ErrorAction SilentlyContinue)) { return }
+    Start-Sleep -Milliseconds 250
+  }
+}
+function Full([string]$Path) {
+  if (-not $Path) { return '' }
+  return [IO.Path]::GetFullPath($Path).TrimEnd('\\')
+}
+function Remove-ExactDir([string]$Path, [string]$Expected) {
+  $full = Full $Path
+  $want = Full $Expected
+  if (-not $full -or $full.ToLowerInvariant() -ne $want.ToLowerInvariant()) { return }
+  for ($i = 0; $i -lt 40; $i++) {
+    if (-not (Test-Path -LiteralPath $full)) { return }
+    try {
+      Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop
+      return
+    } catch { Start-Sleep -Milliseconds 500 }
+  }
+  throw "Could not delete $full"
+}
+function Remove-ExactLink([string]$Path) {
+  $full = Full $Path
+  if (-not $full -or [IO.Path]::GetFileName($full) -ne 'UpdateDesk.lnk') { return }
+  $allowed = @(
+    (Full (Join-Path $env:USERPROFILE 'Desktop\\UpdateDesk.lnk')),
+    (Full (Join-Path ([Environment]::GetFolderPath('Desktop')) 'UpdateDesk.lnk')),
+    (Full (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\UpdateDesk.lnk'))
+  )
+  if ($allowed -notcontains $full) { return }
+  if (Test-Path -LiteralPath $full) { Remove-Item -LiteralPath $full -Force }
+}
+try {
+  Wait-PidGone $WaitPid
+  Wait-PidGone $ParentPid
+  Remove-ExactDir $InstallDir (Join-Path $env:LOCALAPPDATA 'UpdateDesk')
+  Remove-ExactLink $DesktopLink
+  Remove-ExactLink $StartLink
+  if ($SettingsDir) { Remove-ExactDir $SettingsDir (Join-Path $env:USERPROFILE '.ssh\\updatedesk') }
+  Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+} catch {
+  Add-Type -AssemblyName System.Windows.Forms
+  [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'UpdateDesk') | Out-Null
+}
+"""
 
 def _boot_parent_pid():
     # The installed program's starter keeps UpdateDesk.exe locked until it exits.
@@ -2132,6 +2259,125 @@ def ensure_local_install():
                  creationflags=sp.DETACHED_PROCESS|sp.CREATE_NEW_PROCESS_GROUP)
     raise SystemExit
 
+def remove_server_helper(host,port,pin,user,name):
+    if not pin or client_pin(pin):raise RuntimeError('Verify the server host key in Edit first.')
+    if not user:
+        user=prompt('Remove helper','Administrator username for '+name+' (use Edit to save it)').strip()
+    if not valid_admin(user) or user=='aptcheck':
+        raise RuntimeError('Choose a separate administrator username in Edit.')
+    with connect(host,port,pin) as (t,_):
+        password=admin_auth(t,user,name)
+        folder='/tmp/updatedesk-'+secrets.token_hex(16)
+        try:
+            with t.open_sftp_client() as ftp:
+                ftp.mkdir(folder,mode=0o700)
+                try:
+                    ftp.put(str(APP_DIR/'install.py'),folder+'/install.py')
+                    code,out=run_channel(t,"sudo -S -p 'UD_SUDO_PASSWORD>' -- /usr/bin/python3 -I "+folder+"/install.py --remove",
+                                         user+'@'+name,True,sudo_password=password)
+                finally:
+                    with contextlib.suppress(OSError):ftp.remove(folder+'/install.py')
+                    with contextlib.suppress(OSError):ftp.rmdir(folder)
+        finally:password=None
+    if code:raise RuntimeError(out or 'Helper removal failed.')
+
+def remove_helpers_then_program(names,wipe):
+    failed=[]
+    try:
+        for index,name in enumerate(names,1):
+            events.put((name,f'Removing helper ({index}/{len(names)})',''))
+            try:
+                if name in reboots:raise RuntimeError('Wait for this server to restart.')
+                host,port,pin=servers[name][:3]
+                remove_server_helper(host,port,pin,admin_for(name),name)
+                events.put((name,'Helper removed',''))
+            except Exception as exc:
+                failed.append(name)
+                events.put((name,'Helper not removed',str(exc) or type(exc).__name__))
+        if failed:
+            try:prompt('Remove UpdateDesk',str(len(failed))+' server(s) were left unchanged. Remove UpdateDesk from this PC anyway?',confirm=True)
+            except RuntimeError:
+                events.put(('uninstall-stop',))
+                return
+        events.put(('uninstall-local',wipe))
+    except Exception as exc:
+        report('Removal stopped. '+(str(exc) or type(exc).__name__))
+        events.put(('uninstall-stop',))
+
+def begin_local_uninstall(wipe):
+    install=Path(os.environ.get('LOCALAPPDATA') or Path.home())/'UpdateDesk'
+    desktop=Path.home()/'Desktop'/'UpdateDesk.lnk'
+    start=Path(os.environ.get('APPDATA') or Path.home()/'AppData'/'Roaming')/'Microsoft'/'Windows'/'Start Menu'/'Programs'/'UpdateDesk.lnk'
+    script=Path(os.environ.get('TEMP') or os.environ.get('TMP') or str(Path.home()))/'UpdateDesk-remove.ps1'
+    script.write_text(_REMOVE_PS,encoding='utf-8-sig')
+    powershell=Path(os.environ.get('SystemRoot') or r'C:\Windows')/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+    command=[str(powershell) if powershell.is_file() else 'powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(script),
+             '-WaitPid',str(os.getpid()),'-ParentPid',str(_boot_parent_pid()),
+             '-InstallDir',str(install),'-DesktopLink',str(desktop),'-StartLink',str(start),
+             '-SettingsDir',str(base if wipe else '')]
+    flags=sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW|sp.CREATE_BREAKAWAY_FROM_JOB
+    quiet=dict(close_fds=True,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    try:
+        try:sp.Popen(command,creationflags=flags,**quiet)
+        except OSError:
+            flags=sp.CREATE_NEW_PROCESS_GROUP|sp.CREATE_NO_WINDOW
+            sp.Popen(command,creationflags=flags,**quiet)
+    except OSError as exc:
+        msg.showerror('Remove UpdateDesk','Could not start removal.\n'+(str(exc) or type(exc).__name__))
+        return
+    os._exit(0)
+
+def remove_one_helper(name):
+    try:
+        if name in reboots:raise RuntimeError('Wait for this server to restart.')
+        host,port,pin=servers[name][:3]
+        remove_server_helper(host,port,pin,admin_for(name),name)
+        events.put((name,'Helper removed',''))
+    except Exception as exc:
+        events.put((name,'Helper not removed',str(exc) or type(exc).__name__))
+    finally:events.put(None)
+
+def remove_helper_selected():
+    names=table.selection()
+    if len(names)!=1:return msg.showinfo('Remove helper','Select one server first.')
+    name=names[0]
+    if name in reboots:return msg.showinfo('Remove helper','Wait for this server to restart.')
+    if not msg.askyesno('Remove helper',
+        'Remove the helper script, the aptcheck update user, and /var/lib/aptcheck from '+name+'?\n\nChoose Yes to remove them. Choose No to keep them. UpdateDesk uses the administrator account. Older helper scripts that still belong to aptcheck are removed too.',
+        icon='warning',default='no'):return
+    set_busy(True)
+    threading.Thread(target=remove_one_helper,args=(name,),daemon=True).start()
+
+def unlock_and_show():
+    try:get_master_key()
+    except Exception as exc:
+        reason=str(exc) or type(exc).__name__
+        if _update_closing:write('Passphrase window closed so the update can continue.')
+        else:write('Startup check skipped. '+reason)
+        return
+    write('Checking all saved servers…')
+    start('check',True,True)
+
+def uninstall_program():
+    # shortcut: server removal runs first, then only the install folder, the two shortcuts, and .ssh\\updatedesk when asked
+    if not msg.askyesno('Remove UpdateDesk',
+        'Remove UpdateDesk from this PC?\n\nThe desktop shortcut, the Start menu shortcut, and the installed program are deleted. This window closes.',
+        icon='warning',default='no'):return
+    names=tuple(servers)
+    drop_helpers=False
+    if names and msg.askyesno('Helper on the servers',
+        'Remove the helper script, the aptcheck update user, and /var/lib/aptcheck from '+str(len(names))+' saved server(s)?\n\nChoose Yes to remove them. Choose No to keep them on the servers. UpdateDesk uses each administrator account. Older helper scripts that still belong to aptcheck are removed too.',
+        icon='warning',default='no'):
+        drop_helpers=True
+    wipe=msg.askyesno('Saved servers',
+        'Also delete the saved server list and update key on this PC?\n\nA backup file you already saved is kept. Limited logins that were not removed above stay on the servers.',
+        icon='warning',default='no')
+    if drop_helpers:
+        set_busy(True)
+        threading.Thread(target=remove_helpers_then_program,args=(names,wipe),daemon=True).start()
+        return
+    begin_local_uninstall(wipe)
+
 BUTTON_TIPS={
     'Add server':'Add a Debian or Ubuntu server and set up its limited login. You enter the administrator as name@address, confirm the server fingerprint, then type that password once.',
     'Set up selected':'Set up the selected server again, or replace its helper. You confirm first. The administrator password is asked once and is also used for sudo if the helper must change.',
@@ -2146,6 +2392,9 @@ BUTTON_TIPS={
     'Reboot':'Restart the selected server after you confirm. UpdateDesk asks for the administrator password, watches for up to ten minutes, then checks for updates again.',
     'Restore backup':'Load a backup file onto this PC. You type the same update-key passphrase. If this PC already has a key or server list, UpdateDesk asks before it replaces them.',
     'Stop waiting':'Stop watching the restart of the selected server. The restart on the server continues. Other servers are not affected.',
+    'Remove program':'Remove UpdateDesk from this PC. You choose whether to keep or remove the helper, the aptcheck user, and /var/lib/aptcheck on the saved servers. Shortcuts are deleted and this window closes. The saved list and update key are removed only if you say yes.',
+    'Remove helper':'Remove the helper script, the aptcheck user, and /var/lib/aptcheck from the selected server. UpdateDesk uses the administrator account. Older helpers that still belong to aptcheck are included.',
+    'Appearance':'Switch the window between the black theme and the white theme. UpdateDesk remembers the choice on this PC.',
 }
 _tip=None
 _tip_hide=None
@@ -2193,8 +2442,8 @@ def show_tip(widget,text):
     global _tip
     hide_tip()
     if not widget.winfo_exists():return
-    tip=tk.Frame(root,bg='#1f6f6a',padx=1,pady=1)
-    label=tk.Label(tip,text=text,justify='left',bg='#f4fffc',fg='#14302c',
+    tip=tk.Frame(root,bg=ACCENT,padx=1,pady=1)
+    label=tk.Label(tip,text=text,justify='left',bg=FIELD,fg=INK,
                    font=('Segoe UI',9),wraplength=340,padx=10,pady=7)
     label.pack()
     for part in (tip,label):
@@ -2224,8 +2473,92 @@ def attach_tip(widget,text):
     widget.bind('<Leave>',leave)
     widget.bind('<ButtonPress>',leave)
 
+def _black_buttonbox(self):
+    box=ttk.Frame(self)
+    ok=ttk.Button(box,text='OK',width=10,command=self.ok)
+    ok.pack(side='left',padx=5,pady=5)
+    ttk.Button(box,text='Cancel',width=10,command=self.cancel).pack(side='left',padx=5,pady=5)
+    self.bind('<Return>',self.ok)
+    self.bind('<Escape>',self.cancel)
+    box.pack()
+
+def theme_file():
+    return Path(os.environ.get('LOCALAPPDATA') or Path.home())/'UpdateDesk'/'theme.txt'
+
+def load_theme():
+    try:value=theme_file().read_text(encoding='utf-8').strip()
+    except OSError:return 'dark'
+    return value if value in THEMES else 'dark'
+
+def save_theme(name):
+    path=theme_file()
+    try:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(name+'\n',encoding='utf-8')
+    except OSError:pass
+
+def paint_caption(window,dark):
+    with contextlib.suppress(Exception):
+        import ctypes
+        hwnd=ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
+        flag=ctypes.c_int(1 if dark else 0)
+        for attr in (20,19):
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd,attr,ctypes.byref(flag),ctypes.sizeof(flag))==0:break
+
+def apply_theme(window,name,save=True):
+    # The vista theme paints white and ignores a dark background. Clam follows the colors below.
+    global theme_name,BLACK,INK,FIELD,ACCENT,_caption_bound
+    if name not in THEMES:name='dark'
+    theme_name=name
+    spec=THEMES[name]
+    BLACK,INK,FIELD,ACCENT=spec['bg'],spec['ink'],spec['field'],spec['accent']
+    COLORS.clear()
+    COLORS.update(spec['cells'])
+    window.configure(bg=BLACK)
+    for pattern,value in (('*Background',BLACK),('*Foreground',INK),('*insertBackground',INK),
+                          ('*selectBackground',ACCENT),('*selectForeground','#ffffff')):
+        window.option_add(pattern,value)
+    style=ttk.Style(window)
+    style.theme_use('clam')
+    style.configure('.',background=BLACK,foreground=INK,fieldbackground=FIELD,bordercolor=spec['edge'],
+                    lightcolor=BLACK,darkcolor=BLACK,troughcolor=BLACK,selectbackground=ACCENT,selectforeground='#ffffff')
+    style.configure('TFrame',background=BLACK)
+    style.configure('TLabel',background=BLACK,foreground=INK)
+    style.configure('TButton',background=spec['button'],foreground=INK,bordercolor=spec['edge'],focusthickness=1,focuscolor=ACCENT,padding=(8,2))
+    style.map('TButton',background=[('pressed',ACCENT),('active',spec['press']),('disabled',spec['disabled'])],
+              foreground=[('disabled',spec['dim'])])
+    style.configure('TEntry',fieldbackground=FIELD,foreground=INK,bordercolor=spec['edge'],insertcolor=INK)
+    style.configure('TRadiobutton',background=BLACK,foreground=INK)
+    style.map('TRadiobutton',background=[('active',BLACK)])
+    style.configure('Treeview',background=BLACK,fieldbackground=BLACK,foreground=INK,bordercolor=spec['edge'])
+    style.map('Treeview',background=[('selected',ACCENT)],foreground=[('selected','#ffffff')])
+    style.configure('Treeview.Heading',background=spec['head'],foreground=INK,relief='flat',bordercolor=spec['edge'])
+    style.map('Treeview.Heading',background=[('active',spec['press'])],foreground=[('active',INK)])
+    for kind in ('TScrollbar','Horizontal.TScrollbar','Vertical.TScrollbar'):
+        style.configure(kind,background=spec['scroll'],troughcolor=BLACK,bordercolor=BLACK,arrowcolor=INK)
+        style.map(kind,background=[('active',spec['press'])])
+    style.configure('TProgressbar',background=ACCENT,troughcolor=spec['head'],bordercolor=BLACK)
+    def caption(event,dark=spec['caption']):
+        target=event.widget
+        if target.winfo_class() not in ('Tk','Toplevel'):return
+        with contextlib.suppress(Exception):target.configure(bg=THEMES[theme_name]['bg'])
+        paint_caption(target,THEMES[theme_name]['caption'])
+    if not _caption_bound:
+        window.bind_class('Tk','<Map>',caption,add='+')
+        window.bind_class('Toplevel','<Map>',caption,add='+')
+        _caption_bound=True
+    simpledialog.Dialog.buttonbox=_black_buttonbox
+    paint_caption(window,spec['caption'])
+    with contextlib.suppress(Exception):recolor_status()
+    if theme_button is not None:
+        with contextlib.suppress(Exception):theme_button.configure(text='Light mode' if name=='dark' else 'Dark mode')
+    if save:save_theme(name)
+
+def toggle_theme():
+    apply_theme(root,'light' if theme_name=='dark' else 'dark')
+
 def main():
-    global root,servers,table,log,buttons,stop_button
+    global root,servers,table,log,buttons,stop_button,theme_button,list_revealed
     ensure_local_install()
     try:
         base.mkdir(parents=True,exist_ok=True)
@@ -2240,8 +2573,17 @@ def main():
             parent=root)
         root.destroy()
         return
+    try:servers=load_servers(config,legacy_config)
+    except Exception as exc:
+        root=tk.Tk()
+        root.withdraw()
+        msg.showerror('UpdateDesk','Could not load saved servers.\n'+(str(exc) or type(exc).__name__),parent=root)
+        root.destroy()
+        return
+    if servers:list_revealed=False
     root=tk.Tk()
     root.title('UpdateDesk '+VERSION)
+    apply_theme(root,load_theme(),save=False)
     root.geometry('1340x680')
     root.minsize(1100,480)
     logo=None
@@ -2252,16 +2594,18 @@ def main():
         root.iconphoto(True, logo)
         root._logo=logo
     except Exception:logo=None
-    try:servers=load_servers(config,legacy_config)
-    except Exception as exc:
-        root.withdraw()
-        msg.showerror('UpdateDesk','Could not load saved servers.\n'+(str(exc) or type(exc).__name__),parent=root)
-        root.destroy()
-        return
     top=ttk.Frame(root)
     top.pack(fill='x',padx=16,pady=(12,0))
     brand=ttk.Frame(top)
     brand.pack(side='right',padx=(18,0))
+    side=ttk.Frame(brand)
+    side.pack(side='bottom',anchor='e',pady=(8,0))
+    theme_button=ttk.Button(side,text='Light mode' if theme_name=='dark' else 'Dark mode',command=toggle_theme)
+    attach_tip(theme_button,BUTTON_TIPS['Appearance'])
+    theme_button.pack(side='left',padx=(0,6))
+    remove_app=ttk.Button(side,text='Remove program',command=uninstall_program)
+    attach_tip(remove_app,BUTTON_TIPS['Remove program'])
+    remove_app.pack(side='left')
     ttk.Label(brand,text='UpdateDesk',font=('Segoe UI',18,'bold')).pack(side='right')
     if logo is not None:
         small=logo.subsample(max(1, logo.width()//36))
@@ -2280,6 +2624,11 @@ def main():
             b.grid(row=row,column=col,padx=(0,6),pady=2,sticky='ew')
             attach_tip(b,BUTTON_TIPS[title])
             buttons.append(b)
+    buttons.append(remove_app)
+    remove_helper=ttk.Button(grid,text='Remove helper',command=remove_helper_selected)
+    attach_tip(remove_helper,BUTTON_TIPS['Remove helper'])
+    remove_helper.grid(row=2,column=0,columnspan=2,padx=(0,6),pady=2,sticky='ew')
+    buttons.append(remove_helper)
     stop_button=ttk.Button(grid,text='Stop waiting',command=stop_selected)
     attach_tip(stop_button,BUTTON_TIPS['Stop waiting'])
     stop_button.grid(row=1,column=6,padx=(0,6),pady=2,sticky='w')
@@ -2296,7 +2645,6 @@ def main():
     table.pack(fill='both',expand=True,padx=18,pady=(14,0))
     horizontal.pack(fill='x',padx=18,pady=(0,7))
     configure_colors()
-    for name in servers:show_server(name,'Unchecked')
     sort_table()
     global update_row,update_label,update_bar
     update_row=ttk.Frame(root)
@@ -2311,11 +2659,10 @@ def main():
     root.protocol('WM_DELETE_WINDOW',close_window)
     root.after(100,poll)
     root.after(800,offer_app_update)
-    if servers:
-        if key.is_file():
-            write('Checking all saved servers…')
-            root.after_idle(start,'check',True,True)
-        else:
-            write('Startup check skipped. SSH key missing at '+str(key))
+    if servers and key.is_file():
+        write('Enter the update-key passphrase to show the saved servers.')
+        root.after_idle(unlock_and_show)
+    elif servers:
+        write('Startup check skipped. SSH key missing at '+str(key))
     root.mainloop()
 if __name__=='__main__':main()

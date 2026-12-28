@@ -1,7 +1,7 @@
 UpdateDesk
 ==========
 
-Version 1.0.14. The window title shows the same number. Change VERSION at the
+Version 1.1.0. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 On startup, UpdateDesk checks GitHub for a newer release and offers to
 download and install it. A bar shows how much of the download has arrived.
@@ -19,7 +19,17 @@ shortcut. A copy that did not finish is UpdateDesk.new.exe in
 
 Double-click UpdateDesk.exe. The first time, it copies itself to
 %LOCALAPPDATA%\UpdateDesk and adds a Desktop shortcut and a Start menu
-shortcut. Rest the pointer on a button to read what it does. That note stays
+shortcut. Appearance switches the window between black and white and remembers the choice.
+The saved server list stays hidden until the update-key passphrase is accepted.
+Remove helper removes the helper scripts, the aptcheck user, and the folder
+/var/lib/aptcheck from the one selected server. UpdateDesk uses that server
+administrator account. Older aptcheck helpers are included. A setup that is
+not the aptcheck helper is left in place.
+Remove program deletes the installed copy and both shortcuts, then closes.
+It asks whether to keep or remove the helper, the aptcheck user, and
+/var/lib/aptcheck on the saved servers. The saved server list and update
+key on this PC are deleted only after you say yes.
+Rest the pointer on a button to read what it does. That note stays
 beside the button when the window is on another screen.
 Python is inside that program, and so is the small OpenSSH tool
 the program uses to read known_hosts. There is no command window, and a
@@ -174,11 +184,15 @@ Forget removes only the local entry. To disable new key logins on the server
 
     sudo mv /var/lib/aptcheck/.ssh/authorized_keys /var/lib/aptcheck/.ssh/disabled
 
-Wait for existing operations to finish. To uninstall, first verify these
-paths and the user belong to UpdateDesk. Then run
+Wait for existing operations to finish. To uninstall, first verify the
+aptcheck user and these paths belong to UpdateDesk. /var/lib/aptcheck must
+be a real directory on that server, not a link. Then run
 
     sudo rm /etc/sudoers.d/aptcheck
     sudo userdel aptcheck
     sudo rm /usr/local/sbin/aptcheck-shell /usr/local/sbin/aptcheck-run
+    sudo find /var/lib/aptcheck -xdev -depth -delete
+    sudo groupdel aptcheck
+    sudo rm -f /var/mail/aptcheck /var/spool/mail/aptcheck
 
-The root-owned /var/lib/aptcheck directory remains for inspection.
+groupdel can say the group is already gone. That is fine.

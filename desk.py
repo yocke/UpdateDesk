@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.0.7'
+VERSION = '1.0.8'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 def execute(args):
@@ -2069,6 +2069,87 @@ def ensure_local_install():
                  creationflags=sp.DETACHED_PROCESS|sp.CREATE_NEW_PROCESS_GROUP)
     raise SystemExit
 
+BUTTON_TIPS={
+    'Add server':'Add a Debian or Ubuntu server and set up its limited login. You enter the administrator as name@address, confirm the server fingerprint, then type that password once.',
+    'Set up selected':'Set up the selected server again, or replace its helper. You confirm first. The administrator password is asked once and is also used for sudo if the helper must change.',
+    'Update setup on all':'Refresh the helper on every saved server. UpdateDesk asks for each administrator name, then for a password only when that server needs a new helper.',
+    'Edit':'Change the address, display name, saved fingerprint, or administrator name for the selected server. This updates the list on this PC and does not connect.',
+    'Forget':'Remove the selected server from this PC. UpdateDesk asks first. The limited login on the server is left in place.',
+    'Save backup':'Save the update key and the server list into one file for another PC or a new Windows install. Passwords are not included. You need the update-key passphrase.',
+    'Check all':'Look for updates on every saved server. Nothing is installed or removed.',
+    'Check selected':'Look for updates on the selected server only. Nothing is installed or removed.',
+    'Install updates':'Install waiting updates on the selected server after you confirm. Services there may restart. A new kernel is added only when every new package belongs to the kernel.',
+    'Preview cleanup':'Show unused packages and old downloads on the selected server. Nothing is removed until you confirm. That list expires after five minutes.',
+    'Reboot':'Restart the selected server after you confirm. UpdateDesk asks for the administrator password, watches for up to ten minutes, then checks for updates again.',
+    'Restore backup':'Load a backup file onto this PC. You type the same update-key passphrase. If this PC already has a key or server list, UpdateDesk asks before it replaces them.',
+    'Stop waiting':'Stop watching the restart of the selected server. The restart on the server continues. Other servers are not affected.',
+}
+_tip=None
+_tip_hide=None
+
+def hide_tip():
+    global _tip,_tip_hide
+    if _tip_hide is not None:
+        with contextlib.suppress(Exception):root.after_cancel(_tip_hide)
+        _tip_hide=None
+    if _tip is not None:
+        with contextlib.suppress(Exception):_tip.destroy()
+        _tip=None
+
+def _schedule_hide():
+    global _tip_hide
+    if _tip_hide is not None:return
+    try:_tip_hide=root.after(250,hide_tip)
+    except Exception:hide_tip()
+
+def _cancel_hide():
+    global _tip_hide
+    if _tip_hide is None:return
+    with contextlib.suppress(Exception):root.after_cancel(_tip_hide)
+    _tip_hide=None
+
+def show_tip(widget,text):
+    global _tip
+    hide_tip()
+    if not widget.winfo_exists():return
+    tip=tk.Toplevel(widget)
+    tip.wm_overrideredirect(True)
+    with contextlib.suppress(Exception):tip.attributes('-topmost',True)
+    frame=tk.Frame(tip,bg='#1f6f6a',padx=1,pady=1)
+    frame.pack()
+    label=tk.Label(frame,text=text,justify='left',bg='#f4fffc',fg='#14302c',
+                   font=('Segoe UI',9),wraplength=340,padx=10,pady=7)
+    label.pack()
+    for part in (tip,frame,label):
+        part.bind('<Enter>',lambda _e:_cancel_hide())
+        part.bind('<Leave>',lambda _e:_schedule_hide())
+    tip.update_idletasks()
+    x=widget.winfo_rootx()
+    y=widget.winfo_rooty()+widget.winfo_height()+6
+    width,height=tip.winfo_width(),tip.winfo_height()
+    screen_w,screen_h=tip.winfo_screenwidth(),tip.winfo_screenheight()
+    if x+width>screen_w-8:x=max(8,screen_w-width-8)
+    if y+height>screen_h-8:y=max(8,widget.winfo_rooty()-height-6)
+    tip.wm_geometry(f'+{x}+{y}')
+    _tip=tip
+
+def attach_tip(widget,text):
+    def schedule(_event=None):
+        _cancel_hide()
+        job=getattr(widget,'_tip_job',None)
+        if job:
+            with contextlib.suppress(Exception):widget.after_cancel(job)
+        widget._tip_job=widget.after(400,lambda:show_tip(widget,text))
+    def leave(_event=None):
+        job=getattr(widget,'_tip_job',None)
+        if job:
+            with contextlib.suppress(Exception):widget.after_cancel(job)
+            widget._tip_job=None
+        _schedule_hide()
+    widget.bind('<Enter>',schedule)
+    widget.bind('<Leave>',leave)
+    widget.bind('<ButtonPress>',leave)
+
 def main():
     global root,servers,table,log,buttons,stop_button
     ensure_local_install()
@@ -2123,8 +2204,10 @@ def main():
         for col,(title,fn) in enumerate(actions):
             b=ttk.Button(grid,text=title,command=fn)
             b.grid(row=row,column=col,padx=(0,6),pady=2,sticky='ew')
+            attach_tip(b,BUTTON_TIPS[title])
             buttons.append(b)
     stop_button=ttk.Button(grid,text='Stop waiting',command=stop_selected)
+    attach_tip(stop_button,BUTTON_TIPS['Stop waiting'])
     stop_button.grid(row=1,column=6,padx=(0,6),pady=2,sticky='w')
     stop_button.grid_remove()
     table=ttk.Treeview(root,columns=('name','ip','os','helper','cleanup','status'),show='headings',selectmode='browse',height=7)

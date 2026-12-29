@@ -64,6 +64,8 @@ Copying the settings folder by itself does not work on another PC. The server li
 
 ## Updates
 
+**The update in version 1.1.2 is broken.** Download the latest [UpdateDesk.exe](https://github.com/yocke/UpdateDesk/releases/latest) from the GitHub page. If the browser asks, choose Keep. When Windows says it protected your PC, choose More info, then Run anyway.
+
 UpdateDesk checks GitHub when it starts. When a newer release is there, it asks before it downloads. A bar shows how much of the file has arrived. The program then shuts down fully and opens again, even if a check is still running. The helper that swaps in the new program stays running after the old window closes. Hold Shift and click to select several servers. Ctrl-click adds or removes one. Check selected, Install updates, Preview cleanup and Forget use that whole selection. Edit, Set up selected and Reboot still use one server. If the passphrase window is open, UpdateDesk closes that window and continues the update. The passphrase is asked again the next time the program opens. That window asks for the update key and does not show a folder path.
 
 If the new window does not open, close UpdateDesk and start the Desktop shortcut. If a box says it failed to load the Python DLL, the new program is already installed. Open the Desktop shortcut. A downloaded copy that did not finish is in the local AppData UpdateDesk folder, named `UpdateDesk.new.exe`.

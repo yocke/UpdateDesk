@@ -3,6 +3,10 @@ UpdateDesk
 
 Version 1.1.3. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
+The update in version 1.1.2 is broken. Download the latest UpdateDesk.exe
+from https://github.com/yocke/UpdateDesk/releases/latest
+If the browser asks, choose Keep. When Windows says it protected your PC,
+choose More info, then Run anyway.
 On startup, UpdateDesk checks GitHub for a newer release and offers to
 download and install it. A bar shows how much of the download has arrived.
 If the passphrase window is open, UpdateDesk closes it and continues the
@@ -176,7 +180,7 @@ Double-click a row to search installed packages, candidates and kernel images.
 Candidates use the last refreshed APT lists and can include held or phased
 packages. The running kernel comes from uname. A backup image is the target of
 /vmlinuz.old or /boot/vmlinuz.old if present. This cannot guarantee bootability.
-Containers may use the host kernel.
+A Proxmox LXC is labeled in the details. It uses the host kernel and has no kernel package of its own.
 
 Maintenance
 -----------

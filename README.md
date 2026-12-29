@@ -2,7 +2,7 @@
 
 UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windows PC. Each server gets one limited login. The private key stays on your PC.
 
-![UpdateDesk 1.1.1](screenshot.png)
+![UpdateDesk 1.1.2](screenshot.png)
 
 ## Install
 
@@ -28,7 +28,7 @@ This way does not install UpdateDesk. No shortcut is added. You keep the unzippe
 
 It still needs two things that are already on a PC set up for this project: Python 3.14, 64-bit, in `C:\Python314`, and Windows OpenSSH. If those are missing, use the exe instead.
 
-1. Download [Source code (zip)](https://github.com/yocke/UpdateDesk/archive/refs/tags/v1.1.1.zip) and unzip the whole folder. Leave the files together.
+1. Download [Source code (zip)](https://github.com/yocke/UpdateDesk/archive/refs/tags/v1.1.2.zip) and unzip the whole folder. Leave the files together.
 2. Double-click `UpdateDesk.pyw`. No command window opens.
 3. Next time, double-click `UpdateDesk.pyw` in that same folder.
 
@@ -72,6 +72,6 @@ Set up selected and Update setup on all ask for the administrator password once.
 
 ## Version
 
-The window title shows the version. This copy is 1.1.1. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
+The window title shows the version. This copy is 1.1.2. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
 
 Longer notes are in [README.txt](README.txt).

@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.1.1'
+VERSION = '1.1.2'
 BLACK,INK,FIELD,ACCENT='#000000','#f3f3f3','#141414','#1f6f6a'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()

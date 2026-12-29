@@ -2,7 +2,7 @@
 
 UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windows PC. Each server gets one limited login. The private key stays on your PC.
 
-![UpdateDesk 1.1.4](screenshot.png)
+![UpdateDesk 1.1.5](screenshot.png)
 
 ## Install
 
@@ -13,10 +13,11 @@ There are two ways to run UpdateDesk. The exe is the usual way.
 **Windows will warn you.** `UpdateDesk.exe` is not signed. A signed file would show a publisher name. This file does not, so Windows says it does not recognize the app. That warning is expected.
 
 1. Download [UpdateDesk.exe](https://github.com/yocke/UpdateDesk/releases/latest) from the latest release. If the browser asks, choose Keep.
-2. Open the downloaded file.
-3. When Windows says it protected your PC, choose **More info**, then **Run anyway**.
-4. The first time, UpdateDesk copies itself into your local AppData folder and adds a Desktop shortcut and a Start menu shortcut. The window then opens.
-5. After that, start UpdateDesk from the Desktop shortcut or the Start menu.
+2. Download `manifest.txt` from that same release. In PowerShell, run `Get-FileHash UpdateDesk.exe`. The Hash must match the SHA256 line in `manifest.txt`. That file is signed with the project's release key. The updater checks the same file before it installs an update. This is not the Windows publisher signature, so the warning above still appears.
+3. Open the downloaded file.
+4. When Windows says it protected your PC, choose **More info**, then **Run anyway**.
+5. The first time, UpdateDesk copies itself into your local AppData folder and adds a Desktop shortcut and a Start menu shortcut. The window then opens.
+6. After that, start UpdateDesk from the Desktop shortcut or the Start menu.
 
 Close UpdateDesk before you replace the program, or the copy cannot finish.
 
@@ -28,7 +29,7 @@ This way does not install UpdateDesk. No shortcut is added. You keep the unzippe
 
 It still needs two things that are already on a PC set up for this project: Python 3.14, 64-bit, in `C:\Python314`, and Windows OpenSSH. If those are missing, use the exe instead.
 
-1. Download [Source code (zip)](https://github.com/yocke/UpdateDesk/archive/refs/tags/v1.1.4.zip) and unzip the whole folder. Leave the files together.
+1. Download [Source code (zip)](https://github.com/yocke/UpdateDesk/archive/refs/tags/v1.1.5.zip) and unzip the whole folder. Leave the files together.
 2. Double-click `UpdateDesk.pyw`. No command window opens.
 3. Next time, double-click `UpdateDesk.pyw` in that same folder.
 
@@ -76,7 +77,7 @@ Set up selected and Update setup on all ask for the administrator password once.
 
 ## Version
 
-The window title shows the version. This copy is 1.1.4. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
+The window title shows the version. This copy is 1.1.5. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
 
 Longer notes are in [README.txt](README.txt).
 

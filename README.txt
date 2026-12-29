@@ -1,7 +1,7 @@
 UpdateDesk
 ==========
 
-Version 1.1.4. The window title shows the same number. Change VERSION at the
+Version 1.1.5. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 Open the program again. Version 1.1.3 or later should already be installed.
 If a box said it failed to load the Python DLL, that was the first start
@@ -34,11 +34,16 @@ says it does not recognize the app. That warning is expected.
 
 1. Download UpdateDesk.exe from the latest GitHub release. If the browser
    asks, choose Keep.
-2. Open the file.
-3. When Windows says it protected your PC, choose More info, then Run anyway.
-4. The first time, UpdateDesk copies itself to %LOCALAPPDATA%\UpdateDesk
+2. Download manifest.txt from that same release. In PowerShell, run
+   Get-FileHash UpdateDesk.exe. The Hash must match the SHA256 line in
+   manifest.txt. That file is signed with the project's release key. The
+   updater checks the same file before it installs an update. This is not
+   the Windows publisher signature, so the warning above still appears.
+3. Open the file.
+4. When Windows says it protected your PC, choose More info, then Run anyway.
+5. The first time, UpdateDesk copies itself to %LOCALAPPDATA%\UpdateDesk
    and adds a Desktop shortcut and a Start menu shortcut. The window opens.
-5. After that, start UpdateDesk from the Desktop shortcut or the Start menu.
+6. After that, start UpdateDesk from the Desktop shortcut or the Start menu.
 
 Python is inside that program, and so is the small OpenSSH tool the program
 uses to read known_hosts. This way does not need a separate Python or OpenSSH
@@ -156,7 +161,7 @@ up again with a new key. Reboots use the separate administrator login.
 
 Checking servers
 ----------------
-Startup and Check all check up to four servers concurrently. A check refreshes
+Startup, Check all, and Check selected run up to ten servers at the same time. Any further server starts when one of those finishes. A check refreshes
 APT lists, simulates upgrade and cleanup, and verifies helper hashes. It never
 installs packages, removes files, updates helpers or requests admin credentials.
 Check selected refreshes the selected servers. Hold Shift and click to select several. Ctrl-click adds or removes one. Edit, setup and reboot still use one server. Normal server output

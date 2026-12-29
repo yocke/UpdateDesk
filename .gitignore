@@ -8,3 +8,4 @@ servers.dpapi
 *.dpapi
 identity
 identity.pub
+release.key

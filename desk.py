@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import ttk, messagebox as msg, simpledialog, filedialog
-import ast, contextlib, hashlib, json, os, queue, re, secrets, shutil, socket
+import ast, base64, contextlib, hashlib, json, os, queue, re, secrets, shutil, socket
 import subprocess as sp, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -13,7 +13,7 @@ from local_vault import protect
 import paramiko
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 base = Path.home()/'.ssh'/'updatedesk'
 key = base/'identity'
@@ -27,7 +27,8 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.1.4'
+VERSION = '1.1.5'
+RELEASE_PUBLIC='2d8a6bfddf3ad2ba00005ef9646134b30367277ee785f981d7e5b11240523d89'
 BLACK,INK,FIELD,ACCENT='#000000','#f3f3f3','#141414','#1f6f6a'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
@@ -1227,7 +1228,7 @@ def worker(names,action,private):
         except Exception as e:events.put((name,'Failed',str(e) or type(e).__name__))
     try:
         if action=='check' and len(names)>1:
-            with ThreadPoolExecutor(max_workers=4) as pool:
+            with ThreadPoolExecutor(max_workers=min(10,len(names))) as pool:
                 list(pool.map(run_one,names))
         else:
             for name in names:run_one(name)
@@ -1549,6 +1550,16 @@ def reboot_worker(name,host,port,pin,user,stop_monitor,private):
         events.put(('reboot_done',name))
 
 
+def startup_unlock_failed(reason):
+    # Cancel on the passphrase that opens the program closes the window.
+    if _update_closing:
+        write('Passphrase window closed so the update can continue.')
+        return
+    if reason=='Update key is locked.':
+        root.destroy()
+        return
+    write('Startup check skipped. '+reason)
+
 def start(action,all_hosts=False,startup=False):
     # A hidden list has no rows yet. Ask for the passphrase before Check all can see the saved servers.
     if not list_revealed and servers and table is not None and not table.get_children():
@@ -1559,8 +1570,7 @@ def start(action,all_hosts=False,startup=False):
         except Exception as exc:
             reason=str(exc) or type(exc).__name__
             if startup or _update_closing:
-                if _update_closing:write('Passphrase window closed so the update can continue.')
-                else:write('Startup check skipped. '+reason)
+                startup_unlock_failed(reason)
             elif reason in ('Cancelled.','Update key is locked.'):return
             else:msg.showerror('Unlock SSH key',reason)
             return
@@ -1577,8 +1587,7 @@ def start(action,all_hosts=False,startup=False):
     except Exception as exc:
         reason=str(exc) or type(exc).__name__
         if startup:
-            if _update_closing:write('Passphrase window closed so the update can continue.')
-            else:write('Startup check skipped. '+reason)
+            startup_unlock_failed(reason)
             return
         if reason in ('Cancelled.','Update key is locked.'):return
         return msg.showerror('Unlock SSH key',reason)
@@ -1912,22 +1921,63 @@ def urgent_notice(body):
         picked.append(''.join(ch for ch in line.strip() if ch=='\t' or ord(ch)>=32))
     return ' '.join(part for part in picked if part)[:500]
 
-def pick_update_asset(release):
-    if not isinstance(release,dict):raise RuntimeError('Unexpected GitHub response.')
-    tag=release.get('tag_name') or ''
-    if not release_is_newer(tag):return None
+def release_manifest(exe):
+    digest=hashlib.sha256(exe).hexdigest().upper()
+    return f'UpdateDesk.exe SHA256 {digest}\n'.encode('ascii')
+
+def manifest_digest(manifest):
+    if not isinstance(manifest,(bytes,bytearray)):raise RuntimeError('The release manifest was refused.')
+    line=bytes(manifest)
+    if line.endswith(b'\n'):line=line[:-1]
+    if b'\n' in line or len(line)!=86:raise RuntimeError('The release manifest was refused.')
+    name,algo,digest=line.split(b' ') if line.count(b' ')==2 else (b'',b'',b'')
+    if name!=b'UpdateDesk.exe' or algo!=b'SHA256':raise RuntimeError('The release manifest was refused.')
+    try:text=digest.decode('ascii')
+    except UnicodeDecodeError:raise RuntimeError('The release manifest was refused.') from None
+    if not re.fullmatch(r'[0-9A-F]{64}',text):raise RuntimeError('The release manifest was refused.')
+    return text
+
+def _release_signature(signature):
+    if isinstance(signature,str):signature=signature.encode('ascii')
+    if not isinstance(signature,(bytes,bytearray)):raise RuntimeError('The release signature was refused.')
+    try:raw=base64.b64decode(bytes(signature).strip(),validate=True)
+    except Exception:raise RuntimeError('The release signature was refused.') from None
+    if len(raw)!=64:raise RuntimeError('The release signature was refused.')
+    return raw
+
+def verify_release(exe,manifest,signature,public=None):
+    if not isinstance(exe,(bytes,bytearray)) or not bytes(exe).startswith(b'MZ'):
+        raise RuntimeError('The downloaded update did not match the published file.')
+    raw=_release_signature(signature)
+    try:pub=bytes.fromhex(public or RELEASE_PUBLIC)
+    except ValueError:raise RuntimeError('The release signature was refused.') from None
+    try:Ed25519PublicKey.from_public_bytes(pub).verify(raw,bytes(manifest))
+    except Exception:raise RuntimeError('The release signature was refused.') from None
+    if hashlib.sha256(exe).hexdigest().upper()!=manifest_digest(manifest):
+        raise RuntimeError('The downloaded update did not match the published hash.')
+
+def _release_asset(release,name,low,high):
     match=next((asset for asset in release.get('assets') or []
-                if isinstance(asset,dict) and asset.get('name')=='UpdateDesk.exe'),None)
-    if not match:raise RuntimeError('The newer release has no UpdateDesk.exe download.')
+                if isinstance(asset,dict) and asset.get('name')==name),None)
+    missing='The newer release has no UpdateDesk.exe download.' if name=='UpdateDesk.exe' else 'The newer release has no signed hash.'
+    if not match:raise RuntimeError(missing)
     size,url=match.get('size'),match.get('url') or ''
-    if type(size) is not int or not 1_000_000<=size<=80_000_000:
-        raise RuntimeError('The update file size was refused.')
+    if type(size) is not int or not low<=size<=high:raise RuntimeError('The update file size was refused.')
     parts=urllib.parse.urlparse(url)
     if parts.scheme!='https' or (parts.hostname or '').lower()!='api.github.com':
         raise RuntimeError('The update link is not from GitHub.')
     if not parts.path.startswith('/repos/yocke/UpdateDesk/releases/assets/'):
         raise RuntimeError('The update link is not this repository.')
-    return tag,url,size
+    return url,size
+
+def pick_update_asset(release):
+    if not isinstance(release,dict):raise RuntimeError('Unexpected GitHub response.')
+    tag=release.get('tag_name') or ''
+    if not release_is_newer(tag):return None
+    exe=_release_asset(release,'UpdateDesk.exe',1_000_000,80_000_000)
+    manifest=_release_asset(release,'manifest.txt',87,87)
+    signature=_release_asset(release,'manifest.txt.sig',88,89)
+    return tag,exe[0],exe[1],manifest[0],manifest[1],signature[0],signature[1]
 
 class _GitHubRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,req,fp,code,msg,headers,newurl):
@@ -2078,19 +2128,19 @@ def present_urgent(notice):
     msg.showinfo('UpdateDesk',notice)
     remember_notice(notice)
 
-def present_app_update(tag,url,size,notice='',deferred=False):
+def present_app_update(tag,url,size,manifest_url,manifest_size,sig_url,sig_size,notice='',deferred=False):
     global _update_closing,_update_wait_logged
     if not _update_auth:return
     if _grab_toplevel() is not None:
         # Asking under the passphrase window makes Cancel look like No and traps the later quit.
         if dismiss_blocking_dialogs(True) or not deferred:
-            root.after(150,lambda t=tag,u=url,n=size,note=notice:present_app_update(t,u,n,note,True))
+            root.after(150,lambda t=tag,u=url,n=size,mu=manifest_url,ms=manifest_size,su=sig_url,ss=sig_size,note=notice:present_app_update(t,u,n,mu,ms,su,ss,note,True))
             return
         if not _update_wait_logged:
             _update_wait_logged=True
             with contextlib.suppress(Exception):
                 write('Close the open window so the UpdateDesk update can continue.')
-        root.after(500,lambda t=tag,u=url,n=size,note=notice:present_app_update(t,u,n,note,True))
+        root.after(500,lambda t=tag,u=url,n=size,mu=manifest_url,ms=manifest_size,su=sig_url,ss=sig_size,note=notice:present_app_update(t,u,n,mu,ms,su,ss,note,True))
         return
     _update_wait_logged=False
     question=f'UpdateDesk {tag} is available. You have {VERSION}.\n\nDownload and install it now?\nUpdateDesk will close and reopen.'
@@ -2112,7 +2162,12 @@ def present_app_update(tag,url,size,notice='',deferred=False):
         events.put(('app-update-progress',got,total))
     def work():
         try:
+            manifest=github_get(manifest_url,token,'application/octet-stream',manifest_size)
+            if len(manifest)!=manifest_size:raise RuntimeError('The release manifest was refused.')
+            signature=github_get(sig_url,token,'application/octet-stream',sig_size)
+            if len(signature)!=sig_size:raise RuntimeError('The release signature was refused.')
             blob=download_update(token,url,size,report)
+            verify_release(blob,manifest,signature)
             _update_auth.clear()
             events.put(('app-update-ready',blob))
         except Exception as exc:
@@ -2423,8 +2478,7 @@ def unlock_and_show():
     try:get_master_key()
     except Exception as exc:
         reason=str(exc) or type(exc).__name__
-        if _update_closing:write('Passphrase window closed so the update can continue.')
-        else:write('Startup check skipped. '+reason)
+        startup_unlock_failed(reason)
         return
     write('Checking all saved servers…')
     start('check',True,True)
@@ -2465,6 +2519,7 @@ BUTTON_TIPS={
     'Stop waiting':'Stop watching the restart of the selected server. The restart on the server continues. Other servers are not affected.',
     'Remove program':'Remove UpdateDesk from this PC. You choose whether to keep or remove the helper, the aptcheck user, and /var/lib/aptcheck on the saved servers. Shortcuts are deleted and this window closes. The saved list and update key are removed only if you say yes.',
     'Remove helper':'Remove the helper script, the aptcheck user, and /var/lib/aptcheck from the selected server. UpdateDesk uses the administrator account. Older helpers that still belong to aptcheck are included.',
+    'License':'Open the MIT license and the library notices on GitHub. UpdateDesk\'s own program is MIT. Each library keeps its own license.',
     'Appearance':'Switch the window between the black theme and the white theme. UpdateDesk remembers the choice on this PC.',
 }
 _tip=None
@@ -2628,6 +2683,11 @@ def apply_theme(window,name,save=True):
 def toggle_theme():
     apply_theme(root,'light' if theme_name=='dark' else 'dark')
 
+def open_license():
+    import webbrowser
+    webbrowser.open('https://github.com/yocke/UpdateDesk/blob/main/LICENSE')
+    webbrowser.open_new_tab('https://github.com/yocke/UpdateDesk/blob/main/NOTICES.txt')
+
 def main():
     global root,servers,table,log,buttons,stop_button,theme_button,list_revealed
     ensure_local_install()
@@ -2696,10 +2756,34 @@ def main():
             attach_tip(b,BUTTON_TIPS[title])
             buttons.append(b)
     buttons.append(remove_app)
-    remove_helper=ttk.Button(grid,text='Remove helper',command=remove_helper_selected)
+    cleanup_buttons=ttk.Frame(root)
+    remove_helper=ttk.Button(cleanup_buttons,text='Remove helper',command=remove_helper_selected)
     attach_tip(remove_helper,BUTTON_TIPS['Remove helper'])
-    remove_helper.grid(row=2,column=0,columnspan=2,padx=(0,6),pady=2,sticky='ew')
+    remove_helper.grid(row=0,column=0,padx=(0,6),pady=2,sticky='ew')
+    license_button=ttk.Button(cleanup_buttons,text='License',command=open_license)
+    attach_tip(license_button,BUTTON_TIPS['License'])
+    license_button.grid(row=1,column=0,padx=(0,6),pady=2,sticky='ew')
+    cleanup_buttons.columnconfigure(0,weight=1)
     buttons.append(remove_helper)
+    align_job=[None]
+    def place_cleanup_buttons(_event=None):
+        if align_job[0] is not None:
+            with contextlib.suppress(Exception):root.after_cancel(align_job[0])
+        align_job[0]=root.after(40,move_cleanup_buttons)
+    def move_cleanup_buttons():
+        align_job[0]=None
+        if not table.winfo_exists() or not grid.winfo_exists():return
+        x=table.winfo_x()
+        for col in ('name','ip','os','helper'):
+            x+=int(table.column(col,'width'))
+        _x,y=_widget_in_window(grid)
+        cleanup_buttons.update_idletasks()
+        bx,_by=_widget_in_window(brand)
+        width=cleanup_buttons.winfo_reqwidth()
+        if bx>width and x+width>bx-12:x=bx-width-12
+        if getattr(cleanup_buttons,'_at',None)==(x,y):return
+        cleanup_buttons._at=(x,y)
+        cleanup_buttons.place(x=x,y=y)
     stop_button=ttk.Button(grid,text='Stop waiting',command=stop_selected)
     attach_tip(stop_button,BUTTON_TIPS['Stop waiting'])
     stop_button.grid(row=1,column=6,padx=(0,6),pady=2,sticky='w')
@@ -2711,6 +2795,9 @@ def main():
         if col in ('name','ip'):table.heading(col,command=lambda field=col:sort_table(field))
     table.bind('<Double-1>',details)
     table.bind('<<TreeviewSelect>>',refresh_controls)
+    table.bind('<Configure>',place_cleanup_buttons,add='+')
+    root.bind('<Configure>',place_cleanup_buttons,add='+')
+    root.after_idle(move_cleanup_buttons)
     horizontal=ttk.Scrollbar(root,orient='horizontal',command=table.xview)
     table.configure(xscrollcommand=horizontal.set)
     table.pack(fill='both',expand=True,padx=18,pady=(14,0))

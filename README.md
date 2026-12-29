@@ -79,3 +79,9 @@ Set up selected and Update setup on all ask for the administrator password once.
 The window title shows the version. This copy is 1.1.4. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
 
 Longer notes are in [README.txt](README.txt).
+
+## License
+
+UpdateDesk's own program is under the MIT license. The text is in [LICENSE](LICENSE).
+
+The libraries and the small tools inside the program keep their own licenses. [NOTICES.txt](NOTICES.txt) names each one and points at its license text.

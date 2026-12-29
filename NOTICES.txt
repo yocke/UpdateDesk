@@ -1,0 +1,63 @@
+UpdateDesk's own program is under the MIT license in the LICENSE file.
+The pieces below are other people's work. Each one keeps its own license.
+
+Paramiko 5.1.0
+GNU Lesser General Public License, version 2.1
+vendor/paramiko-5.1.0.dist-info/licenses/LICENSE
+
+cryptography 51.0.1
+Apache License 2.0, or the BSD license in the same folder
+vendor/cryptography-51.0.1.dist-info/licenses/LICENSE.APACHE
+vendor/cryptography-51.0.1.dist-info/licenses/LICENSE.BSD
+
+bcrypt 5.1.0
+Apache License 2.0
+vendor/bcrypt-5.1.0.dist-info/licenses/LICENSE
+
+PyNaCl 1.6.2
+Apache License 2.0
+vendor/pynacl-1.6.2.dist-info/licenses/LICENSE
+
+libsodium, included with PyNaCl
+ISC License
+vendor/pynacl-1.6.2.dist-info/licenses/licenses/LICENSE.libsodium.txt
+
+cffi 2.1.1
+MIT No Attribution
+vendor/cffi-2.1.1.dist-info/licenses/LICENSE
+
+pycparser 3.12
+BSD license
+vendor/pycparser-3.12.dist-info/licenses/LICENSE
+
+invoke 3.0.3
+BSD license
+vendor/invoke-3.0.3.dist-info/licenses/LICENSE
+
+PyYAML 5.4.1, included inside invoke
+MIT License
+Copyright (c) 2017-2021 Ingy döt Net
+Copyright (c) 2006-2016 Kirill Simonov
+The full text is not stored in this folder. It is the MIT license with those
+two copyright lines:
+https://github.com/yaml/pyyaml/blob/5.4.1/LICENSE
+
+The exe also includes these tools. Their license text is copied into the
+program when it is built.
+
+Python 3.14
+PSF License
+https://docs.python.org/3/license.html
+
+ssh-keygen from Windows OpenSSH
+BSD-style license
+The build copies LICENSE.txt from the Windows OpenSSH folder into the program.
+On a PC that has Windows OpenSSH, that file is
+C:\Windows\System32\OpenSSH\LICENSE.txt
+
+libcrypto.dll, LibreSSL 3.8.2
+Newer LibreSSL parts are ISC. Parts that come from OpenSSL stay under the
+OpenSSL license and the original SSLeay license.
+The build copies NOTICE.txt from the Windows OpenSSH folder into the program.
+That file holds the LibreSSL notice. On a PC that has Windows OpenSSH, it is
+C:\Windows\System32\OpenSSH\NOTICE.txt

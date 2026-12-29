@@ -228,3 +228,9 @@ be a real directory on that server, not a link. Then run
     sudo rm -f /var/mail/aptcheck /var/spool/mail/aptcheck
 
 groupdel can say the group is already gone. That is fine.
+
+License
+-------
+UpdateDesk's own program is under the MIT license. The text is in the LICENSE
+file. The libraries and the small tools inside the program keep their own
+licenses. NOTICES.txt names each one and points at its license text.

@@ -2383,7 +2383,7 @@ def uninstall_program():
     begin_local_uninstall(wipe)
 
 BUTTON_TIPS={
-    'Add server':'Add a Debian or Ubuntu server and set up its limited login. You enter the administrator as name@address, confirm the server fingerprint, then type that password once.',
+    'Add server':'Add a Debian or Ubuntu server, create its limited login, and install the helper script in the same step. You enter the administrator as name@address, confirm the server fingerprint, then type that password.',
     'Set up selected':'Set up the selected server again, or replace its helper. You confirm first. The administrator password is asked once and is also used for sudo if the helper must change.',
     'Update setup on all':'Refresh the helper on every saved server. UpdateDesk asks for each administrator name, then for a password only when that server needs a new helper.',
     'Edit':'Change the address, display name, saved fingerprint, or administrator name for the selected server. This updates the list on this PC and does not connect.',

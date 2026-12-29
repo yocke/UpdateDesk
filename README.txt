@@ -3,10 +3,9 @@ UpdateDesk
 
 Version 1.1.3. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
-The update in version 1.1.2 is broken. Download the latest UpdateDesk.exe
-from https://github.com/yocke/UpdateDesk/releases/latest
-If the browser asks, choose Keep. When Windows says it protected your PC,
-choose More info, then Run anyway.
+Open the program again. Version 1.1.3 or later should already be installed.
+If a box said it failed to load the Python DLL, that was the first start
+after the update.
 On startup, UpdateDesk checks GitHub for a newer release and offers to
 download and install it. A bar shows how much of the download has arrived.
 If the passphrase window is open, UpdateDesk closes it and continues the

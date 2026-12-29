@@ -1,11 +1,13 @@
 UpdateDesk
 ==========
 
-Version 1.1.3. The window title shows the same number. Change VERSION at the
+Version 1.1.4. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 Open the program again. Version 1.1.3 or later should already be installed.
 If a box said it failed to load the Python DLL, that was the first start
 after the update.
+A release can include one short urgent note. The line Urgent: starts it,
+and a blank line ends it. UpdateDesk shows that note when it checks GitHub.
 On startup, UpdateDesk checks GitHub for a newer release and offers to
 download and install it. A bar shows how much of the download has arrived.
 If the passphrase window is open, UpdateDesk closes it and continues the

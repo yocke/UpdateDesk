@@ -2,7 +2,7 @@
 
 UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windows PC. Each server gets one limited login. The private key stays on your PC.
 
-![UpdateDesk 1.1.3](screenshot.png)
+![UpdateDesk 1.1.4](screenshot.png)
 
 ## Install
 
@@ -28,7 +28,7 @@ This way does not install UpdateDesk. No shortcut is added. You keep the unzippe
 
 It still needs two things that are already on a PC set up for this project: Python 3.14, 64-bit, in `C:\Python314`, and Windows OpenSSH. If those are missing, use the exe instead.
 
-1. Download [Source code (zip)](https://github.com/yocke/UpdateDesk/archive/refs/tags/v1.1.3.zip) and unzip the whole folder. Leave the files together.
+1. Download [Source code (zip)](https://github.com/yocke/UpdateDesk/archive/refs/tags/v1.1.4.zip) and unzip the whole folder. Leave the files together.
 2. Double-click `UpdateDesk.pyw`. No command window opens.
 3. Next time, double-click `UpdateDesk.pyw` in that same folder.
 
@@ -66,6 +66,8 @@ Copying the settings folder by itself does not work on another PC. The server li
 
 **Open the program again.** Version 1.1.3 or later should already be installed. If a box said it failed to load the Python DLL, that was the first start after the update.
 
+A release can include one short urgent note. The line `Urgent:` starts it, and a blank line ends it. UpdateDesk shows that note when it checks GitHub.
+
 UpdateDesk checks GitHub when it starts. When a newer release is there, it asks before it downloads. A bar shows how much of the file has arrived. The program then shuts down fully and opens again, even if a check is still running. The helper that swaps in the new program stays running after the old window closes. Hold Shift and click to select several servers. Ctrl-click adds or removes one. Check selected, Install updates, Preview cleanup and Forget use that whole selection. Edit, Set up selected and Reboot still use one server. If the passphrase window is open, UpdateDesk closes that window and continues the update. The passphrase is asked again the next time the program opens. That window asks for the update key and does not show a folder path.
 
 If the new window does not open, close UpdateDesk and start the Desktop shortcut. If a box says it failed to load the Python DLL, the new program is already installed. Open the Desktop shortcut. A downloaded copy that did not finish is in the local AppData UpdateDesk folder, named `UpdateDesk.new.exe`.
@@ -74,6 +76,6 @@ Set up selected and Update setup on all ask for the administrator password once.
 
 ## Version
 
-The window title shows the version. This copy is 1.1.3. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
+The window title shows the version. This copy is 1.1.4. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
 
 Longer notes are in [README.txt](README.txt).

@@ -27,7 +27,7 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.1.3'
+VERSION = '1.1.4'
 BLACK,INK,FIELD,ACCENT='#000000','#f3f3f3','#141414','#1f6f6a'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
@@ -1359,8 +1359,12 @@ def poll():
                 show_update_progress(entry[1],entry[2])
                 continue
             if entry[0]=='app-update':
-                _,tag,url,size=entry
-                try:present_app_update(tag,url,size)
+                _,found,notice=entry
+                try:
+                    if found:present_app_update(*found,notice)
+                    elif notice:
+                        _update_auth.clear()
+                        present_urgent(notice)
                 except Exception as exc:
                     write('Update check: '+(str(exc) or type(exc).__name__))
                 continue
@@ -1687,8 +1691,21 @@ def detail_query(name,row,results,private):
     finally:release_master_key()
 
 
+def kernel_named(name):
+    return name.startswith(('linux-image-','proxmox-kernel-','pve-kernel-'))
+
+def kernel_place(data):
+    # A Proxmox LXC reports the host kernel and does not install that package.
+    running=data.get('running') or ''
+    if not running.endswith('-pve'):return ''
+    for package,*_ in data.get('packages') or ():
+        if running in package and kernel_named(package):return 'host'
+    return 'lxc'
+
 def kernel_info(data):
     running=data['running']
+    if kernel_place(data)=='lxc':
+        return 'Running kernel   '+running+'\nProxmox LXC. This container uses the host kernel and has no kernel package of its own.'
     backup=data.get('backup','')
     images=set()
     for package,*_ in data['packages']:
@@ -1699,6 +1716,7 @@ def kernel_info(data):
     elif backup:note=backup+' (vmlinuz.old)'
     else:note='No verified backup link' if 'backup' in data else 'Update helper to verify vmlinuz.old'
     text='Running kernel   '+running+'\nBackup image   '+note
+    if kernel_place(data)=='host':text+='\nProxmox host. Its kernel packages are named proxmox-kernel.'
     if alternatives:text+='\nOther installed images   '+', '.join(alternatives[:3])+('  …' if len(alternatives)>3 else '')
     return text
 
@@ -1750,20 +1768,25 @@ def details(event):
     footer.pack(anchor='w')
     packages=[]
     kernel_roles={}
+    kernel_view={'place':'','running':''}
     def render(*_):
         grid.delete(*grid.get_children())
         term=search.get().casefold()
         tab=mode.get()
         for item in packages:
             if tab=='Updates' and not item[3]:continue
-            if tab=='Kernels' and not item[0].startswith('linux-image-'):continue
+            if tab=='Kernels' and not kernel_named(item[0]):continue
             if term and term not in ' '.join(item).casefold():continue
             display=item
             if tab=='Kernels':
                 role=kernel_roles.get(item[0],'')
                 if role:display=[role+' | '+item[0],*item[1:]]
             grid.insert('','end',values=display)
-        footer.configure(text=f'{len(grid.get_children())} shown   |   {len(packages)} installed   |   Candidates use cached APT lists and can include held packages.')
+        shown=len(grid.get_children())
+        if tab=='Kernels' and kernel_view['place']=='lxc' and not shown:
+            footer.configure(text='Proxmox LXC. No kernel package is installed here. The host kernel is '+kernel_view['running']+'.')
+        else:
+            footer.configure(text=f'{shown} shown   |   {len(packages)} installed   |   Candidates use cached APT lists and can include held packages.')
     pending=None
     def search_changed(*_):
         nonlocal pending
@@ -1782,9 +1805,14 @@ def details(event):
             info.configure(text=value)
             return
         packages.extend(value['packages'])
-        for prefix in ('linux-image-','linux-image-unsigned-'):
-            if value.get('backup'):kernel_roles[prefix+value['backup']]='Backup link'
-            kernel_roles[prefix+value['running']]='Running'
+        kernel_view['place']=kernel_place(value)
+        kernel_view['running']=value['running']
+        backup=value.get('backup') or ''
+        for item in packages:
+            name=item[0]
+            if not kernel_named(name):continue
+            if value['running'] and value['running'] in name:kernel_roles[name]='Running'
+            elif backup and backup in name:kernel_roles[name]='Backup link'
         label=value['distro'].capitalize()+' '+value['version']
         if value['distro']=='ubuntu' and ' LTS' in value['pretty']:
             label=re.sub(r'^Ubuntu [0-9.]+ LTS.*',lambda m:m[0].split(' LTS')[0]+' LTS',value['pretty'])
@@ -1870,6 +1898,20 @@ def release_is_newer(tag):
     remote,local=parse_app_version(tag),parse_app_version(VERSION)
     return bool(remote and local and remote>local)
 
+def urgent_notice(body):
+    # A release can carry one short note. The line Urgent: starts it, and a blank line ends it.
+    if not isinstance(body,str):return ''
+    lines=body.replace('\r\n','\n').replace('\r','\n').split('\n')
+    taking=False
+    picked=[]
+    for line in lines:
+        if not taking:
+            if line.strip()=='Urgent:':taking=True
+            continue
+        if not line.strip():break
+        picked.append(''.join(ch for ch in line.strip() if ch=='\t' or ord(ch)>=32))
+    return ' '.join(part for part in picked if part)[:500]
+
 def pick_update_asset(release):
     if not isinstance(release,dict):raise RuntimeError('Unexpected GitHub response.')
     tag=release.get('tag_name') or ''
@@ -1933,7 +1975,8 @@ def fetch_latest_release(token):
     try:release=json.loads(raw)
     except json.JSONDecodeError as exc:
         raise RuntimeError('GitHub returned an unreadable release list.') from exc
-    return pick_update_asset(release)
+    if not isinstance(release,dict):raise RuntimeError('Unexpected GitHub response.')
+    return pick_update_asset(release),urgent_notice(release.get('body'))
 
 def download_update(token,url,size,progress=None):
     # Stream the file so the window can show how much has arrived.
@@ -1999,7 +2042,7 @@ def forget_github_token():
     with contextlib.suppress(OSError):github_token_path.unlink()
 
 def app_update_worker(token):
-    try:found=fetch_latest_release(token)
+    try:found,notice=fetch_latest_release(token)
     except RuntimeError as exc:
         message=str(exc)
         if message.startswith('GitHub rejected'):forget_github_token()
@@ -2010,32 +2053,54 @@ def app_update_worker(token):
         _update_auth.clear()
         events.put(('app-update-error',message))
         return
-    if not found:
+    if not found and not notice:
         _update_auth.clear()
         return
-    events.put(('app-update',)+found)
+    events.put(('app-update',found,notice))
 
-def present_app_update(tag,url,size,deferred=False):
+def _notice_file():
+    return Path(os.environ.get('LOCALAPPDATA') or Path.home())/'UpdateDesk'/'notice.txt'
+
+def unseen_notice(text):
+    if not text:return False
+    try:return _notice_file().read_text(encoding='utf-8')!=text
+    except OSError:return True
+
+def remember_notice(text):
+    path=_notice_file()
+    try:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(text,encoding='utf-8')
+    except OSError:pass
+
+def present_urgent(notice):
+    if not unseen_notice(notice):return
+    msg.showinfo('UpdateDesk',notice)
+    remember_notice(notice)
+
+def present_app_update(tag,url,size,notice='',deferred=False):
     global _update_closing,_update_wait_logged
     if not _update_auth:return
     if _grab_toplevel() is not None:
         # Asking under the passphrase window makes Cancel look like No and traps the later quit.
         if dismiss_blocking_dialogs(True) or not deferred:
-            root.after(150,lambda t=tag,u=url,n=size:present_app_update(t,u,n,True))
+            root.after(150,lambda t=tag,u=url,n=size,note=notice:present_app_update(t,u,n,note,True))
             return
         if not _update_wait_logged:
             _update_wait_logged=True
             with contextlib.suppress(Exception):
                 write('Close the open window so the UpdateDesk update can continue.')
-        root.after(500,lambda t=tag,u=url,n=size:present_app_update(t,u,n,True))
+        root.after(500,lambda t=tag,u=url,n=size,note=notice:present_app_update(t,u,n,note,True))
         return
     _update_wait_logged=False
-    if not msg.askyesno('UpdateDesk update',
-            f'UpdateDesk {tag} is available. You have {VERSION}.\n\nDownload and install it now?\nUpdateDesk will close and reopen.',
-            default='no'):
+    question=f'UpdateDesk {tag} is available. You have {VERSION}.\n\nDownload and install it now?\nUpdateDesk will close and reopen.'
+    if notice:question=notice+'\n\n'+question
+    if not msg.askyesno('UpdateDesk update',question,default='no'):
+        if notice:remember_notice(notice)
         _update_auth.clear()
         _update_closing=False
         return
+    if notice:remember_notice(notice)
     if not getattr(sys,'frozen',False):
         _update_auth.clear()
         msg.showinfo('UpdateDesk update',

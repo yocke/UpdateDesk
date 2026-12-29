@@ -6,6 +6,10 @@ UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windo
 
 ## Install
 
+There are two ways to run UpdateDesk. The exe is the usual way.
+
+### 1. The exe, the usual way
+
 **Windows will warn you.** `UpdateDesk.exe` is not signed. A signed file would show a publisher name. This file does not, so Windows says it does not recognize the app. That warning is expected.
 
 1. Download [UpdateDesk.exe](https://github.com/yocke/UpdateDesk/releases/latest) from the latest release. If the browser asks, choose Keep.
@@ -16,7 +20,17 @@ UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windo
 
 Close UpdateDesk before you replace the program, or the copy cannot finish.
 
-Python is inside the program. A first install does not need a separate Python or OpenSSH setup.
+Python is inside the program. This way does not need a separate Python or OpenSSH setup.
+
+### 2. Run from the folder
+
+This way does not install UpdateDesk. No shortcut is added. You keep the unzipped folder and start it from there.
+
+It still needs two things that are already on a PC set up for this project: Python 3.14, 64-bit, in `C:\Python314`, and Windows OpenSSH. If those are missing, use the exe instead.
+
+1. Download [Source code (zip)](https://github.com/yocke/UpdateDesk/archive/refs/tags/v1.1.1.zip) and unzip the whole folder. Leave the files together.
+2. Double-click `UpdateDesk.pyw`. No command window opens.
+3. Next time, double-click `UpdateDesk.pyw` in that same folder.
 
 Rest the pointer on a button. A small note explains what that button does. The note stays beside that button when the window is on another screen.
 

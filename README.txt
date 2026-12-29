@@ -19,6 +19,9 @@ shortcut. A copy that did not finish is UpdateDesk.new.exe in
 
 Install
 -------
+There are two ways to run UpdateDesk. The exe is the usual way.
+
+Way 1. The exe, the usual way
 UpdateDesk.exe is not signed. Windows will warn you the first time you open
 it. A signed file would show a publisher name. This file does not, so Windows
 says it does not recognize the app. That warning is expected.
@@ -30,6 +33,24 @@ says it does not recognize the app. That warning is expected.
 4. The first time, UpdateDesk copies itself to %LOCALAPPDATA%\UpdateDesk
    and adds a Desktop shortcut and a Start menu shortcut. The window opens.
 5. After that, start UpdateDesk from the Desktop shortcut or the Start menu.
+
+Python is inside that program, and so is the small OpenSSH tool the program
+uses to read known_hosts. This way does not need a separate Python or OpenSSH
+setup.
+
+Way 2. Run from the folder
+This way does not install UpdateDesk. No shortcut is added. You keep the
+unzipped folder and start it from there. It still needs Python 3.14, 64-bit,
+in C:\Python314, and Windows OpenSSH at
+%SystemRoot%\System32\OpenSSH\ssh-keygen.exe. If those are missing, use the
+exe instead.
+
+1. Download the source zip from the same GitHub release and unzip the whole
+   folder. Leave the files together, including vendor, local_vault.py and
+   local_store.py.
+2. Double-click UpdateDesk.pyw. It opens with no command window, using
+   C:\Python314\pythonw.exe -I.
+3. Next time, double-click UpdateDesk.pyw in that same folder.
 
 Appearance switches the window between black and white and remembers the choice.
 The saved server list stays hidden until the update-key passphrase is accepted.
@@ -43,14 +64,7 @@ It asks whether to keep or remove the helper, the aptcheck user, and
 key on this PC are deleted only after you say yes.
 Rest the pointer on a button to read what it does. That note stays
 beside the button when the window is on another screen.
-Python is inside that program, and so is the small OpenSSH tool
-the program uses to read known_hosts. There is no command window, and a
-first install does not need a separate Python or OpenSSH setup. The folder
-of .py files is only for editing. That copy still expects Windows OpenSSH at
-%SystemRoot%\System32\OpenSSH\ssh-keygen.exe. UpdateDesk.pyw opens it with no
-command window, using C:\Python314\pythonw.exe -I. Keep vendor,
-local_vault.py, local_store.py and the other files together when you run
-the .py copy.
+The folder of .py files is for the second way above, and for editing.
 
 Getting started
 ---------------

@@ -6,9 +6,17 @@ UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windo
 
 ## Install
 
-1. Download `UpdateDesk.exe` from the [latest release](https://github.com/yocke/UpdateDesk/releases/latest).
-2. Double-click it. The first time, it copies itself into your local AppData folder and adds a Desktop shortcut and a Start menu shortcut.
-3. Close UpdateDesk before you replace the program, or the copy cannot finish.
+**Windows will warn you.** `UpdateDesk.exe` is not signed. A signed file would show a publisher name. This file does not, so Windows says it does not recognize the app. That warning is expected.
+
+1. Download [UpdateDesk.exe](https://github.com/yocke/UpdateDesk/releases/latest) from the latest release. If the browser asks, choose Keep.
+2. Open the downloaded file.
+3. When Windows says it protected your PC, choose **More info**, then **Run anyway**.
+4. The first time, UpdateDesk copies itself into your local AppData folder and adds a Desktop shortcut and a Start menu shortcut. The window then opens.
+5. After that, start UpdateDesk from the Desktop shortcut or the Start menu.
+
+Close UpdateDesk before you replace the program, or the copy cannot finish.
+
+Python is inside the program. A first install does not need a separate Python or OpenSSH setup.
 
 Rest the pointer on a button. A small note explains what that button does. The note stays beside that button when the window is on another screen.
 
@@ -17,8 +25,6 @@ Appearance switches the window between black and white. The saved server list st
 Remove helper removes the helper scripts, the aptcheck user, and `/var/lib/aptcheck` from the selected server. It uses that server's administrator account. A setup that is not this helper is left in place.
 
 Remove program deletes UpdateDesk from this PC. It asks whether to keep or remove the helpers on the saved servers. The saved list and update key on this PC are deleted only if you say yes.
-
-Python is inside the program. A first install does not need a separate Python or OpenSSH setup. Windows may warn because the program is not signed. Choose More info, then Run anyway.
 
 ## Add a server
 

@@ -17,9 +17,21 @@ not open, close UpdateDesk and start the Desktop
 shortcut. A copy that did not finish is UpdateDesk.new.exe in
 %LOCALAPPDATA%\UpdateDesk. The editable .py copy only reports the new release.
 
-Double-click UpdateDesk.exe. The first time, it copies itself to
-%LOCALAPPDATA%\UpdateDesk and adds a Desktop shortcut and a Start menu
-shortcut. Appearance switches the window between black and white and remembers the choice.
+Install
+-------
+UpdateDesk.exe is not signed. Windows will warn you the first time you open
+it. A signed file would show a publisher name. This file does not, so Windows
+says it does not recognize the app. That warning is expected.
+
+1. Download UpdateDesk.exe from the latest GitHub release. If the browser
+   asks, choose Keep.
+2. Open the file.
+3. When Windows says it protected your PC, choose More info, then Run anyway.
+4. The first time, UpdateDesk copies itself to %LOCALAPPDATA%\UpdateDesk
+   and adds a Desktop shortcut and a Start menu shortcut. The window opens.
+5. After that, start UpdateDesk from the Desktop shortcut or the Start menu.
+
+Appearance switches the window between black and white and remembers the choice.
 The saved server list stays hidden until the update-key passphrase is accepted.
 Remove helper removes the helper scripts, the aptcheck user, and the folder
 /var/lib/aptcheck from the one selected server. UpdateDesk uses that server

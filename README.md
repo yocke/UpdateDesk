@@ -2,7 +2,7 @@
 
 UpdateDesk checks and installs updates on Debian and Ubuntu servers from a Windows PC. Each server gets one limited login. The private key stays on your PC.
 
-![UpdateDesk 1.1.5](screenshot.png)
+![UpdateDesk 1.1.6](screenshot.png)
 
 ## Install
 
@@ -12,8 +12,10 @@ There are two ways to run UpdateDesk. The exe is the usual way.
 
 **Windows will warn you.** `UpdateDesk.exe` is not signed. A signed file would show a publisher name. This file does not, so Windows says it does not recognize the app. That warning is expected.
 
+**Always check the hash against `manifest.txt` before you install.** Do this every time you download the program, before you open it.
+
 1. Download [UpdateDesk.exe](https://github.com/yocke/UpdateDesk/releases/latest) from the latest release. If the browser asks, choose Keep.
-2. Download `manifest.txt` from that same release. In PowerShell, run `Get-FileHash UpdateDesk.exe`. The Hash must match the SHA256 line in `manifest.txt`. That file is signed with the project's release key. The updater checks the same file before it installs an update. This is not the Windows publisher signature, so the warning above still appears.
+2. Download `manifest.txt` from that same release. In PowerShell, run `Get-FileHash UpdateDesk.exe`. Do not open the program until the Hash matches the SHA256 line in `manifest.txt`. That file is signed with the project's release key. The updater checks the same file before it installs an update. This is not the Windows publisher signature, so the warning above still appears.
 3. Open the downloaded file.
 4. When Windows says it protected your PC, choose **More info**, then **Run anyway**.
 5. The first time, UpdateDesk copies itself into your local AppData folder and adds a Desktop shortcut and a Start menu shortcut. The window then opens.
@@ -29,7 +31,7 @@ This way does not install UpdateDesk. No shortcut is added. You keep the unzippe
 
 It still needs two things that are already on a PC set up for this project: Python 3.14, 64-bit, in `C:\Python314`, and Windows OpenSSH. If those are missing, use the exe instead.
 
-1. Download [Source code (zip)](https://github.com/yocke/UpdateDesk/archive/refs/tags/v1.1.5.zip) and unzip the whole folder. Leave the files together.
+1. Download [Source code (zip)](https://github.com/yocke/UpdateDesk/archive/refs/tags/v1.1.6.zip) and unzip the whole folder. Leave the files together.
 2. Double-click `UpdateDesk.pyw`. No command window opens.
 3. Next time, double-click `UpdateDesk.pyw` in that same folder.
 
@@ -45,13 +47,7 @@ Remove program deletes UpdateDesk from this PC. It asks whether to keep or remov
 
 Click **Add server** and enter the administrator as `admin@host` or `admin@host:2222`. The usual SSH port is 22.
 
-Compare the server fingerprint with the server console, then type the first eight characters after `SHA256:`. The check is case-sensitive. A wrong value or Cancel stops before login.
-
-On the server console:
-
-```
-ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
-```
+The first connection saves the server key. You do not type a fingerprint. A later connection stops if that key has changed. A key marked revoked in the Windows known hosts file is still refused.
 
 ## Move to another PC
 
@@ -69,7 +65,7 @@ Copying the settings folder by itself does not work on another PC. The server li
 
 A release can include one short urgent note. The line `Urgent:` starts it, and a blank line ends it. UpdateDesk shows that note when it checks GitHub.
 
-UpdateDesk checks GitHub when it starts. When a newer release is there, it asks before it downloads. A bar shows how much of the file has arrived. The program then shuts down fully and opens again, even if a check is still running. The helper that swaps in the new program stays running after the old window closes. Hold Shift and click to select several servers. Ctrl-click adds or removes one. Check selected, Install updates, Preview cleanup and Forget use that whole selection. Edit, Set up selected and Reboot still use one server. If the passphrase window is open, UpdateDesk closes that window and continues the update. The passphrase is asked again the next time the program opens. That window asks for the update key and does not show a folder path.
+UpdateDesk checks GitHub when it starts. When a newer release is there, it asks before it downloads. A bar shows how much of the file has arrived. The program then shuts down fully and opens again, even if a check is still running. The helper that swaps in the new program stays running after the old window closes. Hold Shift and click to select several servers. Ctrl-click adds or removes one. Ctrl+A selects every server. Disable leaves the selected servers in the list and out of checks, installs, cleanup, reboot, and setup on all. Check selected, Install updates, Preview cleanup and Forget use that whole selection. Edit, Set up selected and Reboot still use one server. If the passphrase window is open, UpdateDesk closes that window and continues the update. The Programs column says Up to date, or names a program that has a package update. Open a server to see each program and whether it is up to date. Run Update setup on all once so the helper matches. Click a server and its details open under that row, on the Programs, Updates, All installed, and Kernels tabs. You type the update-key passphrase once each time the program opens. Checks, installs, cleanup, reboot, and setup reuse it until you close the program. The passphrase is asked again the next time the program opens. That window asks for the update key and does not show a folder path.
 
 If the new window does not open, close UpdateDesk and start the Desktop shortcut. If a box says it failed to load the Python DLL, the new program is already installed. Open the Desktop shortcut. A downloaded copy that did not finish is in the local AppData UpdateDesk folder, named `UpdateDesk.new.exe`.
 
@@ -77,7 +73,7 @@ Set up selected and Update setup on all ask for the administrator password once.
 
 ## Version
 
-The window title shows the version. This copy is 1.1.5. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
+The window title shows the version. This copy is 1.1.6. When the program changes, change `VERSION` at the top of `desk.py`, then tag that same number on GitHub.
 
 Longer notes are in [README.txt](README.txt).
 

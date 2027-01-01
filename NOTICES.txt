@@ -26,13 +26,13 @@ cffi 2.1.1
 MIT No Attribution
 vendor/cffi-2.1.1.dist-info/licenses/LICENSE
 
-pycparser 3.12
+pycparser 3.13
 BSD license
-vendor/pycparser-3.12.dist-info/licenses/LICENSE
+vendor/pycparser-3.13.dist-info/licenses/LICENSE
 
-invoke 3.0.3
+invoke 3.0.4
 BSD license
-vendor/invoke-3.0.3.dist-info/licenses/LICENSE
+vendor/invoke-3.0.4.dist-info/licenses/LICENSE
 
 PyYAML 5.4.1, included inside invoke
 MIT License

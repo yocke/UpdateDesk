@@ -1,7 +1,7 @@
 UpdateDesk
 ==========
 
-Version 1.1.5. The window title shows the same number. Change VERSION at the
+Version 1.1.6. The window title shows the same number. Change VERSION at the
 top of desk.py when the program changes, then tag that number on GitHub.
 Open the program again. Version 1.1.3 or later should already be installed.
 If a box said it failed to load the Python DLL, that was the first start
@@ -32,13 +32,17 @@ UpdateDesk.exe is not signed. Windows will warn you the first time you open
 it. A signed file would show a publisher name. This file does not, so Windows
 says it does not recognize the app. That warning is expected.
 
+Always check the hash against manifest.txt before you install. Do this
+every time you download the program, before you open it.
+
 1. Download UpdateDesk.exe from the latest GitHub release. If the browser
    asks, choose Keep.
 2. Download manifest.txt from that same release. In PowerShell, run
-   Get-FileHash UpdateDesk.exe. The Hash must match the SHA256 line in
-   manifest.txt. That file is signed with the project's release key. The
-   updater checks the same file before it installs an update. This is not
-   the Windows publisher signature, so the warning above still appears.
+   Get-FileHash UpdateDesk.exe. Do not open the program until the Hash
+   matches the SHA256 line in manifest.txt. That file is signed with the
+   project's release key. The updater checks the same file before it
+   installs an update. This is not the Windows publisher signature, so
+   the warning above still appears.
 3. Open the file.
 4. When Windows says it protected your PC, choose More info, then Run anyway.
 5. The first time, UpdateDesk copies itself to %LOCALAPPDATA%\UpdateDesk
@@ -102,13 +106,8 @@ port is 22. Edit changes the alias, address, administrator or host key.
 Click Name or IP / Host to change the sort order.
 
 Use standard Debian or Ubuntu with Python 3.10+, APT, sudo, OpenSSH and SFTP.
-For a new server, compare the full Ed25519 fingerprint with the trusted server
-console, then type its first eight characters after "SHA256:" to confirm it.
-The typed check is case-sensitive; a wrong value or Cancel stops before login.
-Run this command on that console
-
-    ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
-
+Adding a server saves the key it presents. You do not type a fingerprint.
+A later connection stops if that key has changed.
 Keys marked @revoked in %USERPROFILE%\.ssh\known_hosts are rejected before
 authentication, even when a saved server pin matches that revoked key.
 
@@ -142,18 +141,19 @@ On first use after upgrading, an older unencrypted identity key is re-encrypted
 in place with the passphrase you choose. Its key material and identity.pub do
 not change, so existing server enrolments keep working. If migration or
 creation fails, or you cancel it, UpdateDesk does not use the unprotected key.
-The passphrase is asked for each check and for server details. UpdateDesk drops
-the unlocked key when that action finishes instead of keeping it until you close
-the app. A reboot watch keeps its own copy until monitoring ends, so the next
-check asks again while the watch continues. Install updates, preview cleanup,
-reboot, and server setup ask once. They ask a second time only while a check or
-another change is still using the key. Passwords and passphrases are entered in
-masked fields and are never saved. New keys are created passphrase-protected.
+You type the update-key passphrase once when the program opens. UpdateDesk
+keeps that unlock until you close the program. Checks, server details, install
+updates, preview cleanup, reboot, and server setup reuse it and do not ask
+again. Save backup and Restore backup still ask, because those lock or open a
+file with the passphrase. The administrator password for a server is separate
+and is still asked when you set up or reboot that server. Passwords and
+passphrases are entered in masked fields and are never saved. New keys are
+created passphrase-protected.
 With saved servers, the automatic startup check asks for the passphrase first
-(or offers to protect an older unencrypted key). Cancelling leaves the key
-locked and skips that startup check until you start an action yourself.
-This extra confirmation is inside the app. The same update key can still run
-checks and changes if someone uses it outside UpdateDesk.
+(or offers to protect an older unencrypted key). Cancel on that opening
+passphrase closes the program. A wrong passphrase can be tried again.
+The same update key can still run checks and changes if someone uses it
+outside UpdateDesk.
 
 If the key is lost or was ever exposed, a server administrator must remove
 the old aptcheck installation from the affected servers before setting them
@@ -164,7 +164,7 @@ Checking servers
 Startup, Check all, and Check selected run up to ten servers at the same time. Any further server starts when one of those finishes. A check refreshes
 APT lists, simulates upgrade and cleanup, and verifies helper hashes. It never
 installs packages, removes files, updates helpers or requests admin credentials.
-Check selected refreshes the selected servers. Hold Shift and click to select several. Ctrl-click adds or removes one. Edit, setup and reboot still use one server. Normal server output
+Check selected refreshes the selected servers. Hold Shift and click to select several. Ctrl-click adds or removes one. Ctrl+A selects every server. Disable leaves selected servers in the list and out of checks, installs, cleanup, reboot, and setup on all. Edit, setup and reboot still use one server. Normal server output
 (stdout and stderr combined) is limited to 16,000,000 bytes per operation to
 protect this PC from a malfunctioning server. Exceeding the limit fails the
 operation with an error instead of truncating it and reporting success.
@@ -182,7 +182,8 @@ after a minute. The PC requests only the relevant public URL
     https://changelogs.ubuntu.com/meta-release
     https://deb.debian.org/debian/dists/stable/Release
 
-Double-click a row to search installed packages, candidates and kernel images.
+The Programs column says Up to date, or names a program whose package has a newer version. Open a server to see each program and whether it is up to date. PHP, Snap, and the extra UniFi service names are left out. A program with no install package is left out, because the check cannot tell if it is current. Container image updates are not checked. UniFi OS on its own console is not seen by this scan. Programs says Update helper when the server helper is too old. Run Update setup on all once, then check again.
+Click a server to open those lists under that row, on separate tabs.
 Candidates use the last refreshed APT lists and can include held or phased
 packages. The running kernel comes from uname. A backup image is the target of
 /vmlinuz.old or /boot/vmlinuz.old if present. This cannot guarantee bootability.

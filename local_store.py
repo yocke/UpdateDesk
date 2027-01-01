@@ -174,16 +174,20 @@ def restrict_folder(folder):
     sid_text,sid_raw=_current_user_sid()
     _harden_tree(folder,sid_text,sid_raw)
 
+def server_disabled(row):
+    return isinstance(row,list) and len(row)>5 and row[5] is True
+
 def _valid_servers(data):
     if not isinstance(data,dict):return False
     for name,row in data.items():
         if not isinstance(name,str) or not name:return False
-        if not isinstance(row,list) or len(row) not in (3,4,5):return False
+        if not isinstance(row,list) or len(row) not in (3,4,5,6):return False
         host,port,pin=row[:3]
         if not isinstance(host,str) or not host:return False
         if type(port) is not int or not 1<=port<=65535:return False
         if not isinstance(pin,str):return False
-        if any(not isinstance(item,str) for item in row[3:]):return False
+        if any(not isinstance(item,str) for item in row[3:5]):return False
+        if len(row)==6 and row[5] is not True:return False
     return True
 
 def _encrypted_servers(servers):

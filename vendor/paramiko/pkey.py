@@ -25,7 +25,6 @@ import os
 import re
 import struct
 from base64 import decodebytes, encodebytes
-from binascii import unhexlify
 from hashlib import md5, sha256
 from io import RawIOBase
 from pathlib import Path
@@ -33,7 +32,7 @@ from typing import NamedTuple, Optional, Union
 
 import bcrypt
 from cryptography.hazmat.backends import default_backend
-from cryptography.hazmat.primitives import asymmetric, padding, serialization
+from cryptography.hazmat.primitives import asymmetric, serialization
 from cryptography.hazmat.primitives.asymmetric.ec import (
     EllipticCurvePrivateKey,
 )
@@ -46,20 +45,6 @@ from paramiko.common import o600
 from paramiko.message import Message
 from paramiko.ssh_exception import PasswordRequiredException, SSHException
 from paramiko.util import b, u
-
-# TripleDES is moving from `cryptography.hazmat.primitives.ciphers.algorithms`
-# in cryptography>=43.0.0 to `cryptography.hazmat.decrepit.ciphers.algorithms`
-# It will be removed from `cryptography.hazmat.primitives.ciphers.algorithms`
-# in cryptography==48.0.0.
-#
-# Source References:
-# - https://github.com/pyca/cryptography/commit/722a6393e61b3ac
-# - https://github.com/pyca/cryptography/pull/11407/files
-try:
-    from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
-except ImportError:
-    from cryptography.hazmat.primitives.ciphers.algorithms import TripleDES
-
 
 OPENSSH_AUTH_MAGIC = b"openssh-key-v1\x00"
 
@@ -123,27 +108,6 @@ class PKey:
     `.from_type_string`.
     """
 
-    # known encryption types for private key files:
-    _CIPHER_TABLE = {
-        "AES-128-CBC": {
-            "cipher": algorithms.AES,
-            "keysize": 16,
-            "blocksize": 16,
-            "mode": modes.CBC,
-        },
-        "AES-256-CBC": {
-            "cipher": algorithms.AES,
-            "keysize": 32,
-            "blocksize": 16,
-            "mode": modes.CBC,
-        },
-        "DES-EDE3-CBC": {
-            "cipher": TripleDES,
-            "keysize": 24,
-            "blocksize": 8,
-            "mode": modes.CBC,
-        },
-    }
     _PRIVATE_KEY_FORMAT_ORIGINAL = 1
     _PRIVATE_KEY_FORMAT_OPENSSH = 2
     BEGIN_TAG = re.compile(r"^-{5}BEGIN (RSA|EC|OPENSSH) PRIVATE KEY-{5}\s*$")
@@ -628,38 +592,8 @@ class PKey:
         if "proc-type" not in headers:
             # unencryped: done
             return data
-        # encrypted keyfile: will need a password
-        proc_type = headers["proc-type"]
-        if proc_type != "4,ENCRYPTED":
-            raise SSHException(
-                'Unknown private key structure "{}"'.format(proc_type)
-            )
-        try:
-            encryption_type, saltstr = headers["dek-info"].split(",")
-        except:
-            raise SSHException("Can't parse DEK-info in private key file")
-        if encryption_type not in self._CIPHER_TABLE:
-            raise SSHException(
-                'Unknown private key cipher "{}"'.format(encryption_type)
-            )
-        # if no password was passed in,
-        # raise an exception pointing out that we need one
-        if password is None:
-            raise PasswordRequiredException("Private key file is encrypted")
-        cipher = self._CIPHER_TABLE[encryption_type]["cipher"]
-        keysize = self._CIPHER_TABLE[encryption_type]["keysize"]
-        mode = self._CIPHER_TABLE[encryption_type]["mode"]
-        salt = unhexlify(b(saltstr))
-        key = util.generate_key_bytes(md5, salt, password, keysize)
-        decryptor = Cipher(
-            cipher(key), mode(salt), backend=default_backend()
-        ).decryptor()
-        decrypted_data = decryptor.update(data) + decryptor.finalize()
-        unpadder = padding.PKCS7(cipher.block_size).unpadder()
-        try:
-            return unpadder.update(decrypted_data) + unpadder.finalize()
-        except ValueError:
-            raise SSHException("Bad password or corrupt private key file")
+        # Old PEM files turn the passphrase into a key with MD5. This program only opens OpenSSH keys.
+        raise SSHException("This private key uses an old password method.")
 
     def _read_private_key_openssh(self, lines, password):
         """

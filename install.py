@@ -54,6 +54,75 @@ if action=='details':
             warning='Some APT candidates could not be matched.'
     except (OSError,subprocess.SubprocessError):warning='APT candidate lookup failed.'
     rows=[[p,a,v,newer.get((p,a),'')] for (p,a),v in sorted(installed.items())]
+    def scan_programs(units,comms,cmdlines,installed,newer):
+        # shortcut: systemd services plus a few process names, not every container image
+        noise={'accounts-daemon','apparmor','atd','bind9','blk-availability','chrony','chronyd','console-setup','containerd','cron','dbus','dns','dnsmasq','e2scrub_reap','fwupd','irqbalance','keyboard-setup','lm-sensors','lvm2-monitor','modemmanager','multipathd','named','networkd-dispatcher','networking','networkmanager','networkmanager-dispatcher','networkmanager-wait-online','packagekit','polkit','postfix','qemu-guest-agent','resolvconf','rsyslog','rtkit-daemon','smartmontools','snapd','ssh','systemd-logind','udev','udisks2','unattended-upgrades','unbound','user','wpa_supplicant'}
+        packs={'Docker':('docker-ce','docker.io'),'UniFi Network':('unifi',),'UniFi OS':('unifi-core',),'Proxmox':('pve-manager',),'Jellyfin':('jellyfin',),'Plex':('plexmediaserver',),'Sonarr':('sonarr',),'Radarr':('radarr',)}
+        comm_label={'dockerd':'Docker','docker-proxy':'Docker','jellyfin':'Jellyfin','Plex Media Serv':'Plex','sonarr':'Sonarr','radarr':'Radarr','pveproxy':'Proxmox','pvedaemon':'Proxmox','pvestatd':'Proxmox'}
+        index={}
+        for (pkg,arch),ver in installed.items():
+            cand=newer.get((pkg,arch),'')
+            prev=index.get(pkg)
+            if prev is None or (cand and not prev[1]):index[pkg]=(ver,cand)
+        def version(names):
+            for pkg in names:
+                if pkg in index:return pkg,index[pkg][0],index[pkg][1]
+            return '','',''
+        found={}
+        for unit in units:
+            base=unit.split('@',1)[0]
+            folded=base.casefold()
+            if folded.startswith('systemd-') or folded.startswith('uos') or 'getty' in folded or 'fpm' in folded or folded in noise or unit.casefold() in noise:continue
+            if base.startswith('pve') or base in ('spiceproxy','pvedaemon','pveproxy','pvestatd'):
+                label,names='Proxmox',packs['Proxmox']
+            elif base in ('docker',):label,names='Docker',packs['Docker']
+            elif base in ('unifi-core',):label,names='UniFi OS',packs['UniFi OS']
+            elif base in ('unifi',):label,names='UniFi Network',packs['UniFi Network']
+            elif base in ('jellyfin','plexmediaserver','sonarr','radarr'):
+                label={'jellyfin':'Jellyfin','plexmediaserver':'Plex','sonarr':'Sonarr','radarr':'Radarr'}[base]
+                names=packs[label]
+            else:
+                label=' '.join(part.capitalize() for part in re.split(r'[._-]+',base) if part)[:40]
+                names=(base,)
+            if label and label not in found:found[label]=(names,base)
+        for comm in comms:
+            label=comm_label.get(comm)
+            if label and label not in found:found[label]=(packs[label],'')
+        for cmd in cmdlines:
+            low=cmd.lower()
+            if 'unifi-core' in low or 'unifi_os' in low:label='UniFi OS'
+            elif '/usr/lib/unifi' in low or 'ubnt-unifi' in low or '/unifi/lib' in low:label='UniFi Network'
+            elif 'jellyfin' in low:label='Jellyfin'
+            elif 'plex media serv' in low:label='Plex'
+            elif 'sonarr.dll' in low or '/sonarr/' in low:label='Sonarr'
+            elif 'radarr.dll' in low or '/radarr/' in low:label='Radarr'
+            else:continue
+            if label not in found:found[label]=(packs[label],'')
+        programs=[]
+        for label in sorted(found,key=str.casefold):
+            names,fallback=found[label]
+            pkg,ver,cand=version(tuple(names)+(fallback,) if fallback else names)
+            if not ver and not cand:continue
+            programs.append([label,pkg,ver,cand])
+            if len(programs)>=40:break
+        return programs
+    units=[]
+    try:
+        for line in query('/usr/bin/systemctl','list-units','--type=service','--state=running','--no-legend','--plain','--no-pager').splitlines():
+            name=line.split(None,1)[0] if line.split() else ''
+            if name.endswith('.service'):units.append(name[:-8])
+    except (OSError,subprocess.SubprocessError):pass
+    comms=[]
+    cmds=[]
+    try:ids=os.listdir('/proc')
+    except OSError:ids=[]
+    for pid in ids:
+        if not pid.isdigit():continue
+        try:comms.append(Path('/proc/'+pid+'/comm').read_bytes().split(b'\\n',1)[0].decode('utf-8','replace'))
+        except OSError:continue
+        try:cmds.append(Path('/proc/'+pid+'/cmdline').read_bytes().replace(b'\\x00',b' ').decode('utf-8','replace'))
+        except OSError:pass
+    running_programs=scan_programs(units,comms,cmds,installed,newer)
     backup=''
     for link in ('/vmlinuz.old','/boot/vmlinuz.old'):
         try:
@@ -66,7 +135,7 @@ if action=='details':
         except (OSError,RuntimeError):pass
     print(json.dumps(dict(backup=backup,distro=distro,pretty=field('PRETTY_NAME'),version=version,
           running=os.uname().release,reboot=os.path.exists('/var/run/reboot-required'),
-          packages=rows,warning=warning),separators=(',',':')))
+          packages=rows,programs=running_programs,warning=warning),separators=(',',':')))
     sys.exit(0)
 if action=='capabilities':
     import hashlib
@@ -77,6 +146,7 @@ if action=='capabilities':
     print('cleanup-v1')
     print('os-v1')
     print('details-v1')
+    print('programs-v1')
     print('point-version-v1')
     print('boot-v1')
     print('UD_BOOT '+read('/proc/sys/kernel/random/boot_id'))

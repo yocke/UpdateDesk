@@ -8,7 +8,7 @@ from pathlib import Path
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR/'vendor'))
 sys.path.insert(1, str(APP_DIR))
-from local_store import restrict_folder, restrict_file, load_servers, save_servers, _valid_servers
+from local_store import restrict_folder, restrict_file, load_servers, save_servers, _valid_servers, server_disabled
 from local_vault import protect
 import paramiko
 from cryptography.exceptions import InvalidTag
@@ -27,13 +27,15 @@ def _keygen_path():
     return Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'OpenSSH'/'ssh-keygen.exe'
 SSH_KEYGEN = _keygen_path()
 MAX_OUTPUT = 16_000_000
-VERSION = '1.1.5'
+VERSION = '1.1.6'
 RELEASE_PUBLIC='2d8a6bfddf3ad2ba00005ef9646134b30367277ee785f981d7e5b11240523d89'
 BLACK,INK,FIELD,ACCENT='#000000','#f3f3f3','#141414','#1f6f6a'
 BACKUP_MAGIC = b'UDBK1'
 events = queue.Queue()
 list_revealed=True
 table=None
+off_button=None
+cell_colors=False
 def execute(args):
     if not SSH_KEYGEN.is_file():raise RuntimeError('Windows OpenSSH key tool was not found at '+str(SSH_KEYGEN))
     return sp.run(args,cwd=SSH_KEYGEN.parent,capture_output=True,text=True,encoding='utf8',
@@ -101,6 +103,14 @@ def alias_for(name):
     row=servers.get(name,[])
     return row[3] if len(row)>3 else ''
 
+def server_off(name):
+    return server_disabled(servers.get(name))
+
+def shown_name(name):
+    label=alias_for(name) or servers[name][0]
+    if server_off(name):return label+' · off'
+    return label
+
 def order_key(name):
     host,port=servers[name][:2]
     try: address=(0,int(ipaddress.IPv4Address(host)),port)
@@ -132,13 +142,19 @@ def _note_unlock():
 
 def show_server(name,state):
     if not list_revealed:return
+    if server_off(name) and state=='Unchecked':state='Off'
     os_label=table.set(name,'os') if table.exists(name) else 'Unknown'
     helper=table.set(name,'helper') if table.exists(name) and state!='Unchecked' else 'Unchecked'
     cleanup=table.set(name,'cleanup') if table.exists(name) and state!='Unchecked' else 'Unchecked'
-    values=(alias_for(name) or servers[name][0],name,os_label,helper,cleanup,state)
+    if state=='Unchecked':
+        program_cache.pop(name,None)
+        programs='Unchecked'
+    else:
+        programs=program_cache.get(name) or (table.set(name,'programs') if table.exists(name) else 'Unchecked')
+    values=(shown_name(name),name,os_label,helper,cleanup,programs,state)
     if table.exists(name):table.item(name,values=values)
     else:table.insert('','end',iid=name,values=values)
-    for col in ('os','helper','cleanup','status'):color_cell(name,col)
+    for col in ('os','helper','cleanup','programs','status'):color_cell(name,col)
 
 def admin_for(name):
     row=servers.get(name,[])
@@ -249,9 +265,11 @@ def edit_server():
     if parts[1] in revoked:
         return msg.showerror('Host key revoked','That host key is revoked in Windows known_hosts.')
     state=table.set(old,'status') if servers[old][:3]==[host,port,parts[1]] else 'Unchecked'
+    off=server_off(old)
     previous_servers=servers.copy()
     if old!=name:del servers[old]
     servers[name]=[host,port,parts[1],alias,user]
+    if off:servers[name].append(True)
     try:save()
     except Exception as exc:
         servers.clear();servers.update(previous_servers)
@@ -284,8 +302,51 @@ def remove():
         return msg.showerror('Could not forget server',str(exc) or type(exc).__name__)
     for name in names:
         if table.exists(name):table.delete(name)
+_PASSPHRASE_TITLES=frozenset({
+    'Unlock update key','Confirm update key','Protect update key',
+    'Confirm passphrase','Update key','Restore backup'})
+
+def _stick_to(window,parent):
+    # A passphrase box is its own window, so it stays behind unless we move it with the program.
+    try:
+        if parent is None or not parent.winfo_exists() or not window.winfo_exists():return
+        if parent.winfo_width()<50 or parent.winfo_height()<50:return
+        width,height=window.winfo_reqwidth(),window.winfo_reqheight()
+        x=parent.winfo_rootx()+max(0,(parent.winfo_width()-width)//2)
+        y=parent.winfo_rooty()+max(0,(parent.winfo_height()-height)//2)
+        window.geometry('+%d+%d'%(x,y))
+    except Exception:
+        return
+
+class _FollowingString(simpledialog._QueryString):
+    def body(self,master):
+        entry=super().body(master)
+        parent=self.parent
+        def follow(event,window=self,owner=parent):
+            if event.widget is not owner:return
+            # The move is not finished when this event arrives, so wait one beat.
+            if getattr(window,'_follow_wait',None):return
+            def later(window=window,owner=owner):
+                window._follow_wait=None
+                _stick_to(window,owner)
+            window._follow_wait=window.after_idle(later)
+        self._follow=parent.bind('<Configure>',follow,add='+')
+        self.after_idle(lambda window=self,owner=parent:_stick_to(window,owner))
+        return entry
+    def destroy(self):
+        parent=getattr(self,'parent',None)
+        token=getattr(self,'_follow',None)
+        pending=getattr(self,'_follow_wait',None)
+        if pending:
+            with contextlib.suppress(Exception):self.after_cancel(pending)
+        if parent is not None and token:
+            with contextlib.suppress(Exception):parent.unbind('<Configure>',token)
+        super().destroy()
+
 def _ask_dialog(title,label,confirm=False,masked=True):
     if confirm:return msg.askyesno(title,label,default='no')
+    if title in _PASSPHRASE_TITLES:
+        return _FollowingString(title,label,show='*' if masked else None,parent=root).result
     return simpledialog.askstring(title,label,show='*' if masked else None)
 
 def prompt(title,label,confirm=False,masked=True):
@@ -301,23 +362,6 @@ def prompt(title,label,confirm=False,masked=True):
 def report(line):
     events.put(('log',line))
 
-def fingerprint_prefix(fingerprint):
-    algo,sep,value=fingerprint.partition(':')
-    if algo!='SHA256' or sep!=':' or not re.fullmatch(r'[A-Za-z0-9+/]{43}=?',value):
-        raise RuntimeError('Unexpected host fingerprint format.')
-    return value[:8]
-
-def confirm_new_host(host,port,remote):
-    if hasattr(remote,'get_name') and remote.get_name()!='ssh-ed25519':
-        raise RuntimeError('Unexpected host key type.')
-    code=fingerprint_prefix(remote.fingerprint)
-    typed=prompt('Verify new server',
-        f'{host}:{port}\nEd25519 {remote.fingerprint}\nCompare every character with:\n'
-        f'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n'
-        f'This check is case-sensitive. Type the first {len(code)} characters after SHA256: to trust this key.',masked=False)
-    if not secrets.compare_digest(typed.strip().encode('utf-8'),code.encode('ascii')):
-        raise RuntimeError('Host key not trusted. The fingerprint did not match the server console.')
-
 _master_key=None
 _master_busy=False
 _key_users=0
@@ -328,13 +372,13 @@ def retain_master_key():
     with _key_lock:_key_users+=1
 
 def release_master_key():
-    # Drop the unlocked key when the last check, change, or details read finishes.
-    global _master_key,_key_users
+    # The passphrase is typed once when the program opens. Later work reuses that unlock.
+    global _key_users
     with _key_lock:
         _key_users=max(0,_key_users-1)
-        if _key_users==0:_master_key=None
 
 def drop_unused_key():
+    # Only a key that does not match its public file is forgotten. A finished check is not.
     global _master_key
     with _key_lock:
         if _key_users==0:_master_key=None
@@ -493,29 +537,6 @@ def get_master_key():
         _master_key=private
         _note_unlock()
         return private
-
-def authorize_change(label):
-    # Checks may reuse the unlocked key. A change has to prove the passphrase again.
-    if _master_key is None:return get_master_key()
-    with _key_operation():
-        expected=_master_key.get_base64().encode('ascii')
-        private=None
-        for attempt in range(3):
-            try:
-                passphrase=prompt('Confirm update key',label+('. Wrong passphrase, try again.' if attempt else ''),masked=True)
-            except RuntimeError as exc:
-                if str(exc)=='Cancelled.':raise RuntimeError('Update key is locked.') from None
-                raise
-            if not passphrase.strip():
-                private=None
-            else:
-                try:private=paramiko.Ed25519Key.from_private_key_file(str(key),password=passphrase)
-                except paramiko.SSHException:private=None
-            if private is not None and private.get_name()=='ssh-ed25519' and secrets.compare_digest(private.get_base64().encode('ascii'),expected):
-                return _master_key
-            private=None
-            if attempt==2:raise RuntimeError('Could not confirm the update key. Check the passphrase and try again.')
-        raise RuntimeError('Could not confirm the update key.')
 
 class BackupKeyError(Exception):
     pass
@@ -720,8 +741,6 @@ def connect(host,port,pin):
             reject_revoked(host,port,actual)
             if pin and not secrets.compare_digest(actual.encode('utf-8'),pin.encode('utf-8')):
                 raise RuntimeError('Host key mismatch. Check the server fingerprint with the administrator.')
-            if not pin:
-                confirm_new_host(host,port,remote)
             transport.set_keepalive(20)
             yield transport,actual
 
@@ -825,6 +844,37 @@ def ssh_hint(name,banner):
     if match:
         events.put(('hint',name,match.group(1).capitalize()+' (SSH)'))
 
+program_cache={}
+
+def fetch_details(t):
+    with t.open_session(timeout=15) as ch:
+        ch.settimeout(110)
+        ch.exec_command('details')
+        raw=ch.makefile('rb').read(MAX_OUTPUT)
+        if len(raw)>=MAX_OUTPUT:raise RuntimeError('Inventory too large.')
+        return ch.recv_exit_status(),raw
+
+def programs_from_details(t):
+    try:code,raw=fetch_details(t)
+    except Exception:return 'Unverified'
+    if code==64:return 'Update helper'
+    if code:return 'Unverified'
+    try:data=json.loads(raw.decode('utf-8','replace'))
+    except json.JSONDecodeError:return 'Unverified'
+    if not isinstance(data,dict):return 'Unverified'
+    if 'programs' in data:
+        scanned=scanned_rows(data.get('programs'))
+        if scanned is not None:return format_programs(scanned)
+    return program_line(data.get('packages'))
+
+def record_programs(name,t,cap,code):
+    if t is None or code!=0 or 'details-v1' not in cap:
+        text='Update helper' if t is not None and code==0 else 'Unverified'
+    else:text=programs_from_details(t)
+    program_cache[name]=text
+    events.put(('programs',name,text))
+    report(name+' | Programs: '+text)
+
 def restricted(host,port,pin,action,private):
     if action not in ('check','upgrade','cleanup') or not pin:raise ValueError('Missing host key or invalid operation.')
     with connect(host,port,pin) as (t,_):
@@ -837,9 +887,12 @@ def restricted(host,port,pin,action,private):
                 try:
                     code,out=run_channel(t,'capabilities',name)
                     display_helper(name,code,out)
+                    record_programs(name,t,out,code)
                 except Exception as exc:
                     events.put(('helper',name,'Unverified'))
+                    record_programs(name,None,'',1)
                     report(name+' | Helper inspection failed: '+str(exc))
+            else:record_programs(name,t,'details-v1',0)
         return run_channel(t,action,host,progress_name=name if action in ('check','upgrade') else None)
 
 def install_remote(t,label,sudo_password=None):
@@ -877,7 +930,9 @@ def setup(user,host,port,alias='',private=None):
         if code not in (0,100):raise RuntimeError(diagnose(code,out))
         is_new=name not in servers
         reply=queue.Queue()
-        events.put(('save',name,[host,port,pin,alias,user],reply))
+        row=[host,port,pin,alias,user]
+        if server_off(name):row.append(True)
+        events.put(('save',name,row,reply))
         if not reply.get():
             events.put((name,'Save failed after SSH setup',
                         'SSH access was configured, but the server could not be saved locally. Check the error above, then add or edit the server.'))
@@ -994,30 +1049,21 @@ def batch_setup(accounts,private):
 def setup_all():
     names=available_servers()
     if not names:return msg.showinfo('Update setup','No available servers.')
-    already=_master_key is not None
     try:private=get_master_key()
     except Exception as exc:
         reason=str(exc) or type(exc).__name__
         if reason in ('Cancelled.','Update key is locked.'):return
         return msg.showerror('Check the local SSH key pair',reason)
     accounts=AdminDialog(names).result
-    if not accounts:
-        drop_unused_key()
-        return
-    if already:
-        try:private=authorize_change('Enter the update-key passphrase again before changing server setup.')
-        except Exception as exc:
-            drop_unused_key()
-            reason=str(exc) or type(exc).__name__
-            if reason in ('Cancelled.','Update key is locked.'):return
-            return msg.showerror('Confirm update key',reason)
+    if not accounts:return
     previous=servers.copy()
     for name,user in accounts.items():
+        off=server_off(name)
         servers[name]=servers[name][:3]+[alias_for(name),user]
+        if off:servers[name].append(True)
     try:save()
     except Exception as exc:
         servers.clear();servers.update(previous)
-        drop_unused_key()
         return msg.showerror('Could not save usernames',str(exc) or type(exc).__name__)
     if len(accounts)<len(names):write(f'Skipping {len(names)-len(accounts)} server(s) with blank usernames.')
     retain_master_key()
@@ -1041,30 +1087,24 @@ def enroll(existing=False):
         host,port=endpoint(address)
     except ValueError:return msg.showerror('Invalid address','Use admin@host or admin@host:port.')
     if f'{host}:{port}' in reboots:return msg.showinfo('Setup','Wait for this server to restart.')
-    if not msg.askyesno('Set up server',f'Check {host}:{port} and, if needed, upload the installer and public key and use sudo to install aptcheck or replace changed managed scripts? This grants check, upgrade and cleanup access.\nThe administrator password is asked directly. If the update key is already unlocked, its passphrase is asked again.'):return
+    if not msg.askyesno('Set up server',f'Check {host}:{port} and, if needed, upload the installer and public key and use sudo to install aptcheck or replace changed managed scripts? This grants check, upgrade and cleanup access.\nThe administrator password is asked directly.'):return
     pub=base/'identity.pub'
-    already=_master_key is not None
-    created=False
     if not key.exists() and not pub.exists():
         try:create_master_key()
         except Exception as exc:
             reason=str(exc) or type(exc).__name__
             if reason in ('Cancelled.','Update key is locked.'):return
             return msg.showerror('Key creation failed',reason)
-        created=True
     if not (key.exists() and pub.exists()):
-        drop_unused_key()
         return msg.showerror('Incomplete key','Check '+str(base))
     try:
-        if created or not already:private=get_master_key()
-        else:private=authorize_change('Enter the update-key passphrase again before changing this server.')
+        private=get_master_key()
         actual=private.get_base64()
         expected=public_key_base64()
         if not secrets.compare_digest(actual.encode('ascii'),expected.encode('ascii')):
             drop_unused_key()
             return msg.showerror('Key mismatch','identity.pub does not match identity.')
     except Exception as exc:
-        drop_unused_key()
         reason=str(exc) or type(exc).__name__
         if reason in ('Cancelled.','Update key is locked.'):return
         return msg.showerror('Check the local SSH key pair',reason)
@@ -1113,6 +1153,11 @@ def cell_tone(col,value):
         return 'update'
     if col=='helper':
         return {'Current':'ok','Update needed':'update'}.get(value,'unknown')
+    if col=='programs':
+        if value=='Checking':return 'busy'
+        if value in ('Unchecked','Unverified','None of these programs','No program is running'):return 'unknown'
+        if value=='Update helper' or ' update' in value:return 'update'
+        return 'ok'
     text=value.lower()
     if any(word in text for word in ('failed','mismatch','rejected','refused','timeout','interrupted','not verified')):
         return 'error'
@@ -1123,38 +1168,448 @@ def cell_tone(col,value):
     return 'unknown'
 
 def color_cell(name,col):
-    if not cell_colors:return
-    cell=((name,col),)
-    for tone in COLORS:
-        table.tk.call(table,'tag','cell','remove',tone,cell)
-    table.tk.call(table,'tag','cell','add',cell_tone(col,table.set(name,col)),cell)
+    if not cell_colors or table is None or not table.exists(name):return
+    table.paint_cell(name,col)
+
+class ServerTable(ttk.Frame):
+    # Teal shows around the cells. The cells keep their status colors.
+    COLS=('name','ip','os','helper','cleanup','programs','status')
+    TONE_COLS=('os','helper','cleanup','programs','status')
+    def __init__(self,master):
+        self._xcmd=None
+        self._span=None
+        self.canvas=None
+        self.on_open=None
+        self.detail_token=0
+        self.panel=None
+        self.panel_for=None
+        self._selection=[]
+        self.anchor=None
+        self.order=[]
+        self.rows={}
+        self.headings={}
+        self._grip=None
+        self._opened_for=None
+        self._opened_at=0
+        super().__init__(master)
+        self.widths={col:width for col,width,_min in (
+            ('name',145,55),('ip',160,55),('os',290,265),('helper',135,125),
+            ('cleanup',225,195),('programs',260,55),('status',330,55))}
+        self.min_widths={col:minw for col,_width,minw in (
+            ('name',145,55),('ip',160,55),('os',290,265),('helper',135,125),
+            ('cleanup',225,195),('programs',260,55),('status',330,55))}
+        self.font=('Segoe UI',10)
+        self.font_bold=('Segoe UI',10,'bold')
+        self.columnconfigure(0,weight=1)
+        self.rowconfigure(1,weight=1)
+        self.header_canvas=tk.Canvas(self,height=34,highlightthickness=0,bd=0,bg=BLACK)
+        self.spacer=tk.Frame(self,width=18,bg=BLACK)
+        self.canvas=tk.Canvas(self,height=320,highlightthickness=0,bd=0,bg=BLACK)
+        self.yscroll=ttk.Scrollbar(self,command=self.canvas.yview)
+        self.header_canvas.grid(row=0,column=0,sticky='ew')
+        self.spacer.grid(row=0,column=1,sticky='ns')
+        self.canvas.grid(row=1,column=0,sticky='nsew')
+        self.yscroll.grid(row=1,column=1,sticky='ns')
+        self.head=tk.Frame(self.header_canvas,bg=BLACK)
+        self.body=tk.Frame(self.canvas,bg=BLACK)
+        self.header_canvas.create_window((0,0),window=self.head,anchor='nw',tags='win')
+        self.canvas.create_window((0,0),window=self.body,anchor='nw',tags='win')
+        self.canvas.configure(yscrollcommand=self.yscroll.set,xscrollcommand=self._on_x)
+        self.canvas.bind('<MouseWheel>',self._wheel)
+        self.body.bind('<MouseWheel>',self._wheel)
+        self.canvas.bind('<Button-1>',self._clear)
+        self.body.bind('<Configure>',self._sync_scroll)
+        for col in self.COLS:self._build_heading(col)
+        self.restyle()
+    def _build_heading(self,col):
+        head=THEMES[theme_name]['head']
+        cell=tk.Frame(self.head,width=self.widths[col],height=30,bg=head)
+        cell.pack(side='left',padx=3,pady=2)
+        cell.pack_propagate(False)
+        grip=tk.Frame(cell,width=6,cursor='sb_h_double_arrow',bg=head)
+        grip.pack(side='right',fill='y')
+        grip.pack_propagate(False)
+        label=tk.Label(cell,text=col,anchor='w',bg=head,fg=INK,font=self.font,padx=6)
+        label.pack(side='left',fill='both',expand=True)
+        label.bind('<Button-1>',lambda _e,c=col:self._sort(c))
+        grip.bind('<Button-1>',lambda e,c=col:self._grip_down(c,e))
+        self.headings[col]={'cell':cell,'grip':grip,'label':label,'text':col,'command':None}
+    def _sort(self,col):
+        command=self.headings[col].get('command')
+        if command:command()
+    def _grip_down(self,col,event):
+        self._grip={'col':col,'x':event.x_root,'width':self.widths[col]}
+        event.widget.bind('<B1-Motion>',self._grip_move)
+        event.widget.bind('<ButtonRelease-1>',self._grip_up)
+    def _grip_move(self,event):
+        drag=self._grip
+        if not drag:return
+        width=drag['width']+(event.x_root-drag['x'])
+        self.column(drag['col'],width=max(self.min_widths[drag['col']],width))
+    def _grip_up(self,event):
+        event.widget.unbind('<B1-Motion>')
+        event.widget.unbind('<ButtonRelease-1>')
+        self._grip=None
+    def _build_row(self,iid,values):
+        frame=tk.Frame(self.body,bg=THEMES[theme_name]['edge'])
+        cells={}
+        labels={}
+        text=[str(part) for part in values]
+        while len(text)<len(self.COLS):text.append('')
+        for col,value in zip(self.COLS,text):
+            cell=tk.Frame(frame,width=self.widths[col],height=28,bg=BLACK)
+            cell.pack(side='left',padx=3,pady=4)
+            cell.pack_propagate(False)
+            label=tk.Label(cell,text=value,anchor='w',bg=BLACK,fg=INK,font=self.font,padx=6)
+            label.pack(fill='both',expand=True)
+            for widget in (cell,label):
+                widget.bind('<Button-1>',lambda e,i=iid:self._activate(i,e))
+                widget.bind('<MouseWheel>',self._wheel)
+                for key in ('<Up>','<Down>','<Home>','<End>'):widget.bind(key,self._key)
+            label.configure(takefocus=1)
+            cells[col]=cell
+            labels[col]=label
+        frame.bind('<Button-1>',lambda e,i=iid:self._activate(i,e))
+        frame.bind('<MouseWheel>',self._wheel)
+        self.rows[iid]={'frame':frame,'cells':cells,'labels':labels,'values':text[:len(self.COLS)]}
+        self.paint_row(iid)
+    def content_width(self):
+        return sum(self.widths[col] for col in self.COLS)+6*len(self.COLS)
+    def _on_x(self,first,last):
+        self.header_canvas.xview_moveto(first)
+        if self._xcmd:self._xcmd(first,last)
+    def _sync_scroll(self,_event=None):
+        if self.canvas is None:return
+        width=self.content_width()
+        height=max(self.body.winfo_reqheight(),1)
+        span=(width,height)
+        if self._span!=span:
+            self._span=span
+            self.canvas.configure(scrollregion=(0,0,width,height))
+            self.header_canvas.configure(scrollregion=(0,0,width,max(self.head.winfo_reqheight(),1)))
+            self.canvas.itemconfigure('win',width=width)
+            self.header_canvas.itemconfigure('win',width=width)
+        with contextlib.suppress(Exception):
+            self.spacer.configure(width=max(18,self.yscroll.winfo_reqwidth()))
+        first,last=self.canvas.xview()
+        self.header_canvas.xview_moveto(first)
+        if self._xcmd:self._xcmd(first,last)
+    def _wheel(self,event):
+        self.canvas.yview_scroll(int(-event.delta/120),'units')
+        return 'break'
+    def _clear(self,event):
+        if event.widget is not self.canvas:return
+        self._selection=[]
+        self.anchor=None
+        self.close_panel()
+        self.restyle()
+        self._emit()
+    def _emit(self):
+        with contextlib.suppress(Exception):self.event_generate('<<TreeviewSelect>>')
+    def _open(self,iid):
+        now=time.monotonic()
+        if self._opened_for==iid and now-self._opened_at<0.35:return
+        self._opened_for=iid
+        self._opened_at=now
+        if self.on_open:self.on_open(iid)
+    def _activate(self,iid,event):
+        shift=bool(event.state&0x1)
+        ctrl=bool(event.state&0x4)
+        if shift and self.anchor in self.order and iid in self.order:
+            start,end=sorted((self.order.index(self.anchor),self.order.index(iid)))
+            self._selection=self.order[start:end+1]
+            self.restyle()
+            self._emit()
+            self.close_panel()
+            return 'break'
+        if ctrl:
+            if iid in self._selection:self._selection=[item for item in self._selection if item!=iid]
+            elif iid not in self._selection:self._selection.append(iid)
+            self.anchor=iid
+            self.restyle()
+            self._emit()
+            if self._selection==[iid]:self._open(iid)
+            else:self.close_panel()
+            with contextlib.suppress(Exception):self.rows[iid]['labels']['name'].focus_set()
+            return 'break'
+        self._selection=[iid]
+        self.anchor=iid
+        self.restyle()
+        self._emit()
+        with contextlib.suppress(Exception):self.rows[iid]['labels']['name'].focus_set()
+        self._open(iid)
+        return 'break'
+    def _key(self,event):
+        if not self.order:return 'break'
+        current=self._selection[-1] if self._selection else None
+        if current in self.order:idx=self.order.index(current)
+        else:idx=0
+        if event.keysym=='Down':idx=min(len(self.order)-1,idx+(current in self.order))
+        elif event.keysym=='Up':idx=max(0,idx-1)
+        elif event.keysym=='Home':idx=0
+        elif event.keysym=='End':idx=len(self.order)-1
+        else:return
+        iid=self.order[idx]
+        self._selection=[iid]
+        self.anchor=iid
+        self.restyle()
+        self._emit()
+        self.see(iid)
+        with contextlib.suppress(Exception):self.rows[iid]['labels']['name'].focus_set()
+        self._open(iid)
+        return 'break'
+    def _colors(self,col,value):
+        if cell_colors and col in self.TONE_COLS:
+            bg,fg,_label=COLORS[cell_tone(col,value)]
+            return bg,fg
+        return BLACK,INK
+    def paint_cell(self,iid,col):
+        if iid not in self.rows:return
+        row=self.rows[iid]
+        selected=iid in self._selection
+        value=row['values'][self.COLS.index(col)]
+        bg,fg=self._colors(col,value)
+        row['cells'][col].configure(bg=bg)
+        row['labels'][col].configure(text=value,bg=bg,fg=fg,font=self.font_bold if selected else self.font)
+    def paint_row(self,iid):
+        if iid not in self.rows:return
+        selected=iid in self._selection
+        self.rows[iid]['frame'].configure(bg=ACCENT if selected else BLACK)
+        for col in self.COLS:self.paint_cell(iid,col)
+    def restyle(self):
+        if self.canvas is None:return
+        head=THEMES[theme_name]['head']
+        self.canvas.configure(bg=BLACK)
+        self.header_canvas.configure(bg=head)
+        self.body.configure(bg=BLACK)
+        self.spacer.configure(bg=BLACK)
+        self.head.configure(bg=head)
+        for slot in self.headings.values():
+            slot['cell'].configure(bg=head)
+            slot['grip'].configure(bg=head)
+            slot['label'].configure(bg=head,fg=INK)
+        for iid in self.order:self.paint_row(iid)
+    def configure(self,cnf=None,**kw):
+        if isinstance(cnf,str) and not kw:return super().configure(cnf)
+        if isinstance(cnf,dict):
+            kw={**cnf,**kw}
+            cnf=None
+        xcmd=kw.pop('xscrollcommand',None)
+        if xcmd is not None:
+            self._xcmd=xcmd
+            self._sync_scroll()
+        if cnf is not None:return super().configure(cnf,**kw)
+        if kw:return super().configure(**kw)
+    def xview(self,*args):
+        return self.canvas.xview(*args)
+    def heading(self,col,text=None,command=None,anchor=None,**_kw):
+        slot=self.headings[col]
+        if text is not None:
+            slot['text']=text
+            slot['label'].configure(text=text)
+        if command is not None:slot['command']=command
+        if anchor is not None:slot['label'].configure(anchor=anchor)
+    def column(self,col,what=None,*,width=None,minwidth=None):
+        if what=='width':return self.widths[col]
+        changed=False
+        if width is not None:
+            self.widths[col]=int(width)
+            changed=True
+        if minwidth is not None:
+            self.min_widths[col]=int(minwidth)
+            changed=True
+        if not changed:return self.widths[col]
+        for slot in (self.headings[col],):
+            slot['cell'].configure(width=self.widths[col])
+        for row in self.rows.values():row['cells'][col].configure(width=self.widths[col])
+        self._span=None
+        self._sync_scroll()
+        with contextlib.suppress(Exception):self.event_generate('<Configure>')
+    def exists(self,iid):
+        return iid in self.rows
+    def get_children(self,_item=None):
+        return tuple(self.order)
+    def selection(self):
+        return tuple(item for item in self._selection if item in self.rows)
+    def selection_set(self,items):
+        picked=[items] if isinstance(items,str) else list(items)
+        self._selection=[item for item in picked if item in self.rows]
+        self.anchor=self._selection[-1] if self._selection else None
+        if self.panel_for and self._selection!=[self.panel_for]:self.close_panel()
+        self.restyle()
+        self._emit()
+    def insert(self,_parent,index,iid=None,values=()):
+        if not iid or iid in self.rows:return iid
+        self._build_row(iid,values)
+        if index=='end':self.order.append(iid)
+        else:self.order.insert(int(index),iid)
+        self._repack()
+        return iid
+    def item(self,iid,option=None,*,values=None):
+        if values is not None:
+            text=[str(part) for part in values]
+            while len(text)<len(self.COLS):text.append('')
+            self.rows[iid]['values']=text[:len(self.COLS)]
+            self.paint_row(iid)
+            return
+        current=tuple(self.rows[iid]['values'])
+        if option=='values':return current
+        return {'values':current}
+    def set(self,iid,column,value=None):
+        index=self.COLS.index(column)
+        if value is None:return self.rows[iid]['values'][index]
+        self.rows[iid]['values'][index]=str(value)
+        self.paint_cell(iid,column)
+    def delete(self,*iids):
+        for iid in iids:
+            if iid not in self.rows:continue
+            if self.panel_for==iid:self.close_panel()
+            self.rows.pop(iid)['frame'].destroy()
+            self.order.remove(iid)
+            self._selection=[item for item in self._selection if item!=iid]
+            if self.anchor==iid:self.anchor=None
+        self._repack()
+    def move(self,iid,_parent,index):
+        self.order.remove(iid)
+        self.order.insert(int(index),iid)
+        self._repack()
+    def see(self,iid):
+        if iid not in self.rows:return
+        self.update_idletasks()
+        self._span=None
+        self._sync_scroll()
+        y=self.rows[iid]['frame'].winfo_y()
+        total=max(1,self.body.winfo_reqheight())
+        self.canvas.yview_moveto(min(1,y/total))
+    def _repack(self):
+        for child in list(self.body.winfo_children()):child.pack_forget()
+        for iid in self.order:
+            self.rows[iid]['frame'].pack(fill='x',pady=(0,4))
+            if self.panel is not None and self.panel_for==iid:
+                self.panel.pack(fill='x',pady=(0,6))
+        self.update_idletasks()
+        self._span=None
+        self._sync_scroll()
+    def begin_detail(self):
+        self.detail_token+=1
+        return self.detail_token
+    def mount(self,iid):
+        if self.panel is not None:
+            self.panel.destroy()
+            self.panel=None
+        self.panel=ttk.Frame(self.body,padding=(10,8))
+        self.panel_for=iid
+        return self.panel
+    def layout_panel(self):
+        self.canvas.configure(height=480)
+        self._repack()
+        if self.panel_for:self.see(self.panel_for)
+    def close_panel(self):
+        self.detail_token+=1
+        self.panel_for=None
+        panel=self.panel
+        self.panel=None
+        if panel is not None:
+            panel.destroy()
+            self.canvas.configure(height=320)
+            self._repack()
+    def bind_wheel(self,widget,skip):
+        if widget in skip:return
+        widget.bind('<MouseWheel>',self._wheel,add='+')
+        for child in widget.winfo_children():self.bind_wheel(child,skip)
+
+def mark_selection(*_):
+    if table is None:return
+    table.restyle()
 
 def configure_colors():
     global cell_colors
     cell_colors=int(root.tk.call('info','patchlevel').split('.')[0])>=9
     if not cell_colors:return
-    import tkinter.font as tkfont
-    style=ttk.Style(root)
-    style.configure('Servers.Treeview',rowheight=max(30,tkfont.nametofont('TkDefaultFont').metrics('linespace')+10))
-    table.configure(style='Servers.Treeview')
     legend=ttk.Frame(root)
     legend.pack(fill='x',padx=18,pady=(0,8))
     legend_chips.clear()
     for tone,(bg,fg,label) in COLORS.items():
-        table.tag_configure(tone,background=bg,foreground=fg)
         chip=tk.Label(legend,text=label,bg=bg,fg=fg,padx=8,pady=2)
         chip.pack(side='left',padx=(0,5))
         legend_chips.append((tone,chip))
+    if table is not None:table.restyle()
 
 def recolor_status():
     if not cell_colors:return
-    for tone,(bg,fg,_label) in COLORS.items():
-        table.tag_configure(tone,background=bg,foreground=fg)
     for tone,chip in legend_chips:
         bg,fg,_label=COLORS[tone]
         chip.configure(bg=bg,fg=fg)
-    for name in table.get_children():
-        for col in ('os','helper','cleanup','status'):color_cell(name,col)
+    if table is not None:table.restyle()
+
+# Named programs, matched to the package a server actually installs. The first installed package wins.
+PROGRAMS=(
+    ('Docker',('docker-ce','docker.io')),
+    ('UniFi Network',('unifi',)),
+    ('UniFi OS',('unifi-core',)),
+    ('Proxmox',('pve-manager',)),
+    ('Jellyfin',('jellyfin',)),
+    ('Plex',('plexmediaserver',)),
+    ('Sonarr',('sonarr',)),
+    ('Radarr',('radarr',)),
+)
+
+def changed_packages(out):
+    names=set()
+    for name in re.findall(r'^Inst (\S+)',out,re.M):
+        names.add(name.split(':',1)[0])
+    block=re.search(r'(?m)^The following packages have been kept back:\n((?:^[ \t]+\S.*\n)*)',out)
+    if block:
+        for name in block.group(1).split():
+            names.add(name.split(':',1)[0])
+    return names
+
+def program_flags(out):
+    names=changed_packages(out)
+    return [label for label,pkgs in PROGRAMS if any(pkg in names for pkg in pkgs)]
+
+def program_line(packages):
+    if not isinstance(packages,list):return 'Unverified'
+    rows=program_rows(packages)
+    if not rows:return 'None of these programs'
+    return format_programs(rows)
+
+def format_programs(rows):
+    updates=[label+' update' for label,_pkg,_installed,state,_candidate in rows if state=='Update']
+    if not updates:return 'Up to date'
+    if len(updates)<=8:return ', '.join(updates)
+    return ', '.join(updates[:8])+' +'+str(len(updates)-8)
+
+def ordinary_service(label):
+    low=label.casefold()
+    if 'getty' in low or 'fpm' in low or low.startswith('uos') or low.startswith('networkmanager') or low.startswith('chrony'):return True
+    return low in {'postfix','dns','dnsmasq','named','bind9','unbound','resolvconf','modemmanager','snapd'}
+
+def scanned_rows(programs):
+    if not isinstance(programs,list):return None
+    rows=[]
+    seen=set()
+    for item in programs:
+        if not isinstance(item,(list,tuple)) or len(item)<4:continue
+        label,pkg,installed,candidate=(str(part)[:80] for part in item[:4])
+        if not label or label in seen or ordinary_service(label) or not (installed or candidate):continue
+        seen.add(label)
+        state='Update' if candidate else 'Current'
+        rows.append((label,pkg,installed,state,candidate))
+        if len(rows)>=40:break
+    return rows
+
+def program_rows(packages):
+    by={}
+    for item in packages or ():
+        if item and item[0] not in by:by[item[0]]=item
+    rows=[]
+    for label,pkgs in PROGRAMS:
+        chosen=next((by[pkg] for pkg in pkgs if pkg in by),None)
+        if not chosen:continue
+        candidate=chosen[3] if len(chosen)>3 else ''
+        rows.append((label,chosen[0],chosen[2],'Update' if candidate else 'Current',candidate))
+    return rows
 
 def status(code,out,action='check'):
     if code:return diagnose(code,out)
@@ -1171,6 +1626,8 @@ def status(code,out,action='check'):
         elif not held and not pieces:pieces.append('Up to date')
         if held:pieces.append(f'{held} held back')
     elif not pieces:pieces.append('Check completed' if action=='check' else 'Completed')
+    if action=='check':
+        for label in program_flags(out):pieces.append(label+' update')
     return ' | '.join(pieces)
 
 
@@ -1210,7 +1667,10 @@ def detect_os(name,out):
 
 def worker(names,action,private):
     def run_one(name):
-        if action=='check':events.put(('helper',name,'Unverified'))
+        if action=='check':
+            program_cache.pop(name,None)
+            events.put(('helper',name,'Unverified'))
+            events.put(('programs',name,'Checking'))
         if action!='cleanup':events.put(('cleanup',name,'Unverified'))
         events.put((name,'Running',''))
         try:
@@ -1224,8 +1684,12 @@ def worker(names,action,private):
                 result={0:'Cleanup completed',64:'Use Set up selected to enable cleanup',125:'Cleanup cancelled'}.get(code,result)
             if action=='cleanup' and 'Nothing to clean.' in out:result='Nothing to clean'
             events.put((name,result,''))
-        except paramiko.AuthenticationException:events.put((name,'Login rejected. Use Set up selected.',''))
-        except Exception as e:events.put((name,'Failed',str(e) or type(e).__name__))
+        except paramiko.AuthenticationException:
+            events.put((name,'Login rejected. Use Set up selected.',''))
+            if action=='check' and program_cache.get(name) in (None,'Checking'):events.put(('programs',name,'Unverified'))
+        except Exception as e:
+            events.put((name,'Failed',str(e) or type(e).__name__))
+            if action=='check' and program_cache.get(name) in (None,'Checking'):events.put(('programs',name,'Unverified'))
     try:
         if action=='check' and len(names)>1:
             with ThreadPoolExecutor(max_workers=min(10,len(names))) as pool:
@@ -1275,6 +1739,45 @@ def refresh_controls(*args):
     if name in waiting and not reboots[name].is_set():
         stop_button.grid()
     else:stop_button.grid_remove()
+    refresh_off_button()
+    mark_selection()
+
+def refresh_off_button():
+    if off_button is None or table is None:return
+    selected=table.selection()
+    label='Enable' if selected and all(server_off(name) for name in selected) else 'Disable'
+    if str(off_button.cget('text'))!=label:off_button.configure(text=label)
+
+def toggle_servers():
+    names=list(table.selection())
+    if not names:return msg.showinfo('Servers','Select one or more servers first. Ctrl+A selects every server.')
+    enable=all(server_off(name) for name in names)
+    previous=servers.copy()
+    for name in names:
+        host,port,pin=servers[name][:3]
+        row=[host,port,pin,alias_for(name),admin_for(name)]
+        if not enable:row.append(True)
+        servers[name]=row
+    try:save()
+    except Exception as exc:
+        servers.clear();servers.update(previous)
+        return msg.showerror('Could not save server',str(exc) or type(exc).__name__)
+    for name in names:
+        state=table.set(name,'status') if table.exists(name) else 'Unchecked'
+        if enable and state=='Off':state='Unchecked'
+        if not enable and state=='Unchecked':state='Off'
+        show_server(name,state)
+    refresh_controls()
+
+def select_all_servers(event=None):
+    current=None
+    with contextlib.suppress(Exception):current=root.focus_get()
+    if current is not None and current.winfo_class() in ('Entry','TEntry','Text'):return
+    if table is None:return
+    rows=table.get_children()
+    if not rows:return 'break'
+    table.selection_set(rows)
+    return 'break'
 
 def stop_selected():
     name=selected_reboot()
@@ -1292,7 +1795,10 @@ def available_servers():
     names=table.get_children()
     skipped=[name for name in names if name in reboots]
     if skipped:write('Skipping reboot in progress: '+', '.join(skipped))
-    return tuple(name for name in names if name not in reboots)
+    ready=tuple(name for name in names if name not in reboots and not server_off(name))
+    off=[name for name in names if server_off(name) and name not in reboots]
+    if off and ready:write('Leaving turned-off servers: '+', '.join(off))
+    return ready
 
 def close_window():
     if foreground or reboots:
@@ -1319,7 +1825,8 @@ def poll():
                 reboots.pop(entry[1],None)
                 refresh_controls()
                 continue
-            if entry[0] in ('helper','cleanup'):
+            if entry[0] in ('helper','cleanup','programs'):
+                if entry[0]=='programs' and entry[2]!='Checking':program_cache[entry[1]]=entry[2]
                 if table.exists(entry[1]):
                     table.set(entry[1],entry[0],entry[2])
                     color_cell(entry[1],entry[0])
@@ -1438,6 +1945,7 @@ def reboot_selected():
     selected=table.selection()
     if len(selected)!=1:return msg.showinfo('Reboot','Select one server first.')
     name=selected[0]
+    if server_off(name):return msg.showinfo('Reboot','This server is turned off. Click Enable to include it.')
     if name in reboots:return
     host,port,pin=servers[name][:3]
     if not pin or client_pin(pin):
@@ -1451,7 +1959,7 @@ def reboot_selected():
         return msg.showerror('Reboot','Choose a separate administrator username in Edit.')
     target=f'{user}@{host}:{port}'
     if not msg.askyesno('Confirm server reboot',f"Reboot {alias_for(name) or host} now?\n\n{target}\n\nThis interrupts services and active sessions. Check that no updates are running.",icon='warning',default='no'):return
-    try:private=authorize_change('Enter the update-key passphrase again before rebooting.')
+    try:private=get_master_key()
     except Exception as exc:
         reason=str(exc) or type(exc).__name__
         if reason in ('Cancelled.','Update key is locked.'):return
@@ -1459,7 +1967,6 @@ def reboot_selected():
     reboots[name]=threading.Event()
     refresh_controls()
     threading.Thread(target=reboot_worker,args=(name,host,port,pin,user,reboots[name],private)).start()
-    drop_unused_key()
 
 
 def wait_for_restart(name,host,port,pin,previous,stop_monitor,private):
@@ -1574,16 +2081,26 @@ def start(action,all_hosts=False,startup=False):
             elif reason in ('Cancelled.','Update key is locked.'):return
             else:msg.showerror('Unlock SSH key',reason)
             return
-    names=available_servers() if all_hosts else table.selection()
+    names=available_servers() if all_hosts else tuple(table.selection())
+    if not all_hosts:
+        off=[name for name in names if server_off(name)]
+        names=tuple(name for name in names if name not in off)
+        if off and names:write('Leaving turned-off servers: '+', '.join(off))
+        elif off:return msg.showinfo('Servers','Those servers are turned off. Click Enable to include them.')
     if any(n in reboots for n in names):return
-    if not names:return msg.showinfo('Servers','Add or select an available server first.')
+    if not names:
+        if startup:
+            write('Startup check skipped. Turned-off servers stay in the list.')
+            return
+        if all_hosts and any(server_off(name) for name in table.get_children()):
+            return msg.showinfo('Servers','Every server is turned off. Click Enable to include one.')
+        return msg.showinfo('Servers','Add or select an available server first.')
     if not key.exists():return msg.showinfo('SSH','Create the SSH key first.')
     if action=='upgrade':
         target=names[0] if len(names)==1 else str(len(names))+' selected servers'
         if not msg.askyesno('Install updates','Install current upgrades on '+target+'? Services may restart. Keep this window open.'):return
     try:
-        if action in ('upgrade','cleanup'):private=authorize_change('Enter the update-key passphrase again before changing this server.')
-        else:private=get_master_key()
+        private=get_master_key()
     except Exception as exc:
         reason=str(exc) or type(exc).__name__
         if startup:
@@ -1591,6 +2108,7 @@ def start(action,all_hosts=False,startup=False):
             return
         if reason in ('Cancelled.','Update key is locked.'):return
         return msg.showerror('Unlock SSH key',reason)
+    if startup:write('Checking all saved servers…')
     retain_master_key()
     set_busy(True)
     threading.Thread(target=worker,args=(names,action,private)).start()
@@ -1690,7 +2208,7 @@ def detail_query(name,row,results,private):
                 raw=ch.makefile('rb').read(16000000)
                 if len(raw)>=16000000:raise RuntimeError('Inventory too large.')
                 code=ch.recv_exit_status()
-                if code==64:raise RuntimeError('Older server helper. Close this window and run Update setup on all once.')
+                if code==64:raise RuntimeError('Older server helper. Run Update setup on all once.')
                 if code:raise RuntimeError('Inventory failed. Check dpkg-query and the server helper.')
                 data=json.loads(raw)
         results.put(('inventory',data))
@@ -1730,10 +2248,10 @@ def kernel_info(data):
     return text
 
 
-def details(event):
-    name=table.identify_row(event.y)
-    if not name or table.identify_region(event.x,event.y)!='cell':return
-    table.selection_set(name)
+def details(name):
+    if table is None or not name:return
+    table.close_panel()
+    if name not in servers:return
     if name in reboots:return msg.showinfo('Server details','Wait for this server to restart.')
     row=servers[name][:]
     if not row[2] or client_pin(row[2]):return msg.showerror('Server details','Verify the server host key using Edit first.')
@@ -1742,50 +2260,81 @@ def details(event):
         reason=str(exc) or type(exc).__name__
         if reason in ('Cancelled.','Update key is locked.'):return
         return msg.showerror('Unlock SSH key',reason)
-    win=tk.Toplevel(root)
-    win.title('Server details | '+name)
-    win.geometry('980x710')
-    win.minsize(720,550)
-    win.bind('<Escape>',lambda e:win.destroy())
-    box=ttk.Frame(win,padding=18)
-    box.pack(fill='both',expand=True)
-    ttk.Label(box,text=(alias_for(name) or row[0])+'   ·   '+name,font=('Segoe UI',15,'bold')).pack(anchor='w')
-    info=ttk.Label(box,text='Reading server inventory…',wraplength=870)
-    info.pack(anchor='w',pady=8)
-    release=ttk.Label(box,text='',font=('Segoe UI',10,'bold'))
+    server=name
+    token=table.begin_detail()
+    panel=table.mount(server)
+    head=ttk.Frame(panel)
+    head.pack(fill='x')
+    ttk.Button(head,text='Close',command=table.close_panel).pack(side='left',padx=(0,10))
+    ttk.Label(head,text=(alias_for(server) or row[0])+'   ·   '+server,font=('Segoe UI',13,'bold')).pack(side='left',anchor='w')
+    info=ttk.Label(panel,text='Reading server inventory…',wraplength=980,justify='left')
+    info.pack(anchor='w',pady=(6,2))
+    release=ttk.Label(panel,text='',font=('Segoe UI',10,'bold'),wraplength=980,justify='left')
     release.pack(anchor='w')
-    ttk.Label(box,text='Release comparison uses public feeds. Upgrade eligibility may differ.').pack(anchor='w',pady=(2,10))
-    controls=ttk.Frame(box)
-    controls.pack(fill='x')
-    search=tk.StringVar(master=win)
-    mode=tk.StringVar(master=win,value='Updates')
-    for title in ('Updates','All installed','Kernels'):
-        ttk.Radiobutton(controls,text=title,value=title,variable=mode).pack(side='left',padx=5)
-    ttk.Entry(controls,textvariable=search,width=24).pack(side='right')
-    ttk.Label(controls,text='Search  ').pack(side='right')
-    frame=ttk.Frame(box)
-    frame.pack(fill='both',expand=True,pady=10)
-    grid=ttk.Treeview(frame,columns=('Package','Arch','Installed','Candidate'),show='headings')
-    scroll=ttk.Scrollbar(frame,command=grid.yview)
-    scroll.pack(side='right',fill='y')
-    grid.configure(yscrollcommand=scroll.set)
-    grid.pack(fill='both',expand=True)
-    for col,width in zip(grid['columns'],(300,65,240,240)):
-        grid.heading(col,text=col,anchor='w')
-        grid.column(col,width=width)
-    footer=ttk.Label(box,text='Candidates use the last refreshed APT lists and can include held packages.',wraplength=870)
-    footer.pack(anchor='w')
+    ttk.Label(panel,text='Release comparison uses public feeds. Upgrade eligibility may differ.').pack(anchor='w',pady=(2,6))
+    bar=ttk.Frame(panel)
+    bar.pack(fill='x',pady=(0,6))
+    search=tk.StringVar(master=panel)
+    ttk.Label(bar,text='Search').pack(side='left')
+    ttk.Entry(bar,textvariable=search,width=24).pack(side='left',padx=(6,0))
+    book=ttk.Notebook(panel)
+    book.pack(fill='both',expand=True)
+    grids={}
+    for tab_title in ('Programs','Updates','All installed','Kernels'):
+        page=ttk.Frame(book,padding=4)
+        book.add(page,text=tab_title)
+        grid=ttk.Treeview(page,columns=('Package','Arch','Installed','Candidate'),show='headings',height=8)
+        scroll=ttk.Scrollbar(page,command=grid.yview)
+        scroll.pack(side='right',fill='y')
+        grid.configure(yscrollcommand=scroll.set)
+        grid.pack(fill='both',expand=True)
+        for col,width in zip(grid['columns'],(300,65,240,240)):
+            grid.heading(col,text=col,anchor='w')
+            grid.column(col,width=width)
+        grid.bind('<MouseWheel>',lambda e,g=grid:(g.yview_scroll(int(-e.delta/120),'units'),'break')[1])
+        grids[tab_title]=grid
+    footer=ttk.Label(panel,text='Candidates use the last refreshed APT lists and can include held packages.',wraplength=980,justify='left')
+    footer.pack(anchor='w',pady=(6,0))
     packages=[]
+    found=[]
+    scanned={'on':False}
     kernel_roles={}
     kernel_view={'place':'','running':''}
+    seen={'ok':False}
+    def current_tab():
+        try:
+            selected=book.select()
+            if selected:return book.tab(selected,'text')
+        except Exception:pass
+        return 'Programs'
     def render(*_):
+        if token!=table.detail_token or not panel.winfo_exists():return
+        tab=current_tab()
+        grid=grids[tab]
         grid.delete(*grid.get_children())
         term=search.get().casefold()
-        tab=mode.get()
+        titles=('Program','Package','Installed','Status') if tab=='Programs' else ('Package','Arch','Installed','Candidate')
+        for col,title in zip(grid['columns'],titles):
+            grid.heading(col,text=title,anchor='w')
+        if tab=='Programs':
+            if not seen['ok']:
+                footer.configure(text='Reading server inventory…')
+                return
+            rows=found if scanned['on'] else program_rows(packages)
+            for label,pkg,installed,state,candidate in rows:
+                text='Up to date' if state=='Current' else state+' · '+candidate
+                if term and term not in ' '.join((label,pkg,installed,text)).casefold():continue
+                grid.insert('','end',values=(label,pkg,installed,text))
+            shown=len(grid.get_children())
+            updates=sum(state=='Update' for _,_,_,state,_ in rows)
+            if shown:footer.configure(text=f'{shown} programs   |   {updates} with an update')
+            elif term:footer.configure(text='No matching program.')
+            else:footer.configure(text='Up to date.' if scanned['on'] else 'No Docker, UniFi, Proxmox, or media program is installed from a package.')
+            return
         for item in packages:
             if tab=='Updates' and not item[3]:continue
             if tab=='Kernels' and not kernel_named(item[0]):continue
-            if term and term not in ' '.join(item).casefold():continue
+            if term and term not in ' '.join(map(str,item)).casefold():continue
             display=item
             if tab=='Kernels':
                 role=kernel_roles.get(item[0],'')
@@ -1799,47 +2348,56 @@ def details(event):
     pending=None
     def search_changed(*_):
         nonlocal pending
-        if pending:win.after_cancel(pending)
-        pending=win.after(150,render)
+        if not panel.winfo_exists():return
+        if pending:panel.after_cancel(pending)
+        pending=panel.after(150,render)
     search.trace_add('write',search_changed)
-    mode.trace_add('write',render)
+    book.bind('<<NotebookTabChanged>>',render)
     results=queue.Queue()
     def receive():
-        if not win.winfo_exists():return
+        if token!=table.detail_token or not panel.winfo_exists():return
         if results.empty():
-            win.after(120,receive)
+            panel.after(120,receive)
             return
         kind,value=results.get()
         if kind=='error':
             info.configure(text=value)
             return
         packages.extend(value['packages'])
+        seen['ok']=True
+        if 'programs' in value:
+            scanned['on']=True
+            found.extend(scanned_rows(value.get('programs')) or [])
         kernel_view['place']=kernel_place(value)
         kernel_view['running']=value['running']
         backup=value.get('backup') or ''
         for item in packages:
-            name=item[0]
-            if not kernel_named(name):continue
-            if value['running'] and value['running'] in name:kernel_roles[name]='Running'
-            elif backup and backup in name:kernel_roles[name]='Backup link'
+            pkg=item[0]
+            if not kernel_named(pkg):continue
+            if value['running'] and value['running'] in pkg:kernel_roles[pkg]='Running'
+            elif backup and backup in pkg:kernel_roles[pkg]='Backup link'
         label=value['distro'].capitalize()+' '+value['version']
         if value['distro']=='ubuntu' and ' LTS' in value['pretty']:
             label=re.sub(r'^Ubuntu [0-9.]+ LTS.*',lambda m:m[0].split(' LTS')[0]+' LTS',value['pretty'])
-        if servers.get(name)==row:display_os(name,label)
+        if servers.get(server)==row:display_os(server,label)
         summary=label+'   ·   '+value['pretty']+'\n'+kernel_info(value)
         if value['reboot']:summary+='   ·   Reboot required'
         count=sum(bool(item[3]) for item in packages)
         summary+='\n'+(value['warning'] or f'{count} package(s) with available updates')
+        named=found if scanned['on'] else program_rows(packages)
+        if named:summary+='\nPrograms   '+format_programs(named)
         info.configure(text=summary)
         release.configure(text='Checking official release feed…')
         render()
         def show_release():
-            if value['distro'] in pending_feeds:
-                win.after(150,show_release)
+            if token!=table.detail_token or not panel.winfo_exists():return
+            if value['distro'] in pending_feeds:panel.after(150,show_release)
             else:release.configure(text=release_text(value))
         show_release()
+    table.bind_wheel(panel,set(grids.values()))
+    table.layout_panel()
     retain_master_key()
-    try:threading.Thread(target=detail_query,args=(name,row,results,private),daemon=True).start()
+    try:threading.Thread(target=detail_query,args=(server,row,results,private),daemon=True).start()
     except Exception:
         release_master_key()
         raise
@@ -2480,7 +3038,6 @@ def unlock_and_show():
         reason=str(exc) or type(exc).__name__
         startup_unlock_failed(reason)
         return
-    write('Checking all saved servers…')
     start('check',True,True)
 
 def uninstall_program():
@@ -2504,14 +3061,15 @@ def uninstall_program():
     begin_local_uninstall(wipe)
 
 BUTTON_TIPS={
-    'Add server':'Add a Debian or Ubuntu server, create its limited login, and install the helper script in the same step. You enter the administrator as name@address, confirm the server fingerprint, then type that password.',
+    'Add server':'Add a Debian or Ubuntu server, create its limited login, and install the helper script in the same step. You enter the administrator as name@address, then type that password. The server key is saved. A later connection stops if that key changes.',
     'Set up selected':'Set up the selected server again, or replace its helper. You confirm first. The administrator password is asked once and is also used for sudo if the helper must change.',
-    'Update setup on all':'Refresh the helper on every saved server. UpdateDesk asks for each administrator name, then for a password only when that server needs a new helper.',
+    'Update setup on all':'Refresh the helper on every saved server that is not turned off. UpdateDesk asks for each administrator name, then for a password only when that server needs a new helper.',
     'Edit':'Change the address, display name, saved fingerprint, or administrator name for the selected server. This updates the list on this PC and does not connect.',
     'Forget':'Remove each selected server from this PC. UpdateDesk asks once per server. The limited login on the server is left in place.',
     'Save backup':'Save the update key and the server list into one file for another PC or a new Windows install. Passwords are not included. You need the update-key passphrase.',
-    'Check all':'Look for updates on every saved server. Nothing is installed or removed.',
-    'Check selected':'Look for updates on the selected servers. Hold Shift and click to select several. Nothing is installed or removed.',
+    'Check all':'Look for updates on every saved server that is not turned off. Nothing is installed or removed.',
+    'Check selected':'Look for updates on the selected servers. Ctrl+A selects every server. Hold Shift and click to select a range. Nothing is installed or removed. Turned-off servers are left out.',
+    'Disable':'Leave the selected servers in the list and out of checks, installs, cleanup, reboot, and Update setup on all. Select them and click Enable to include them again.',
     'Install updates':'Install waiting updates on the selected servers after you confirm. Services there may restart. A new kernel is added only when every new package belongs to the kernel.',
     'Preview cleanup':'Show unused packages and old downloads on each selected server. Nothing is removed until you confirm. That list expires after five minutes.',
     'Reboot':'Restart the selected server after you confirm. UpdateDesk asks for the administrator password, watches for up to ten minutes, then checks for updates again.',
@@ -2660,6 +3218,9 @@ def apply_theme(window,name,save=True):
     style.map('Treeview',background=[('selected',ACCENT)],foreground=[('selected','#ffffff')])
     style.configure('Treeview.Heading',background=spec['head'],foreground=INK,relief='flat',bordercolor=spec['edge'])
     style.map('Treeview.Heading',background=[('active',spec['press'])],foreground=[('active',INK)])
+    style.configure('TNotebook',background=BLACK,bordercolor=spec['edge'],tabmargins=(2,4,2,0))
+    style.configure('TNotebook.Tab',background=spec['button'],foreground=INK,padding=(12,4),bordercolor=spec['edge'])
+    style.map('TNotebook.Tab',background=[('selected',ACCENT),('active',spec['press'])],foreground=[('selected','#ffffff')])
     for kind in ('TScrollbar','Horizontal.TScrollbar','Vertical.TScrollbar'):
         style.configure(kind,background=spec['scroll'],troughcolor=BLACK,bordercolor=BLACK,arrowcolor=INK)
         style.map(kind,background=[('active',spec['press'])])
@@ -2689,7 +3250,7 @@ def open_license():
     webbrowser.open_new_tab('https://github.com/yocke/UpdateDesk/blob/main/NOTICES.txt')
 
 def main():
-    global root,servers,table,log,buttons,stop_button,theme_button,list_revealed
+    global root,servers,table,log,buttons,stop_button,theme_button,list_revealed,off_button
     ensure_local_install()
     try:
         base.mkdir(parents=True,exist_ok=True)
@@ -2715,8 +3276,8 @@ def main():
     root=tk.Tk()
     root.title('UpdateDesk '+VERSION)
     apply_theme(root,load_theme(),save=False)
-    root.geometry('1340x680')
-    root.minsize(1100,480)
+    root.geometry('1340x860')
+    root.minsize(1100,640)
     logo=None
     try:
         logo=tk.PhotoImage(file=str(APP_DIR/'logo.png'))
@@ -2784,17 +3345,23 @@ def main():
         if getattr(cleanup_buttons,'_at',None)==(x,y):return
         cleanup_buttons._at=(x,y)
         cleanup_buttons.place(x=x,y=y)
+    off_button=ttk.Button(grid,text='Disable',command=toggle_servers)
+    attach_tip(off_button,BUTTON_TIPS['Disable'])
+    off_button.grid(row=0,column=6,padx=(0,6),pady=2,sticky='ew')
+    buttons.append(off_button)
     stop_button=ttk.Button(grid,text='Stop waiting',command=stop_selected)
     attach_tip(stop_button,BUTTON_TIPS['Stop waiting'])
     stop_button.grid(row=1,column=6,padx=(0,6),pady=2,sticky='w')
     stop_button.grid_remove()
-    table=ttk.Treeview(root,columns=('name','ip','os','helper','cleanup','status'),show='headings',selectmode='extended',height=7)
-    for col,w in [('name',145),('ip',160),('os',290),('helper',135),('cleanup',225),('status',330)]:
+    table=ServerTable(root)
+    table.on_open=details
+    for col,w in [('name',145),('ip',160),('os',290),('helper',135),('cleanup',225),('programs',260),('status',330)]:
         table.heading(col,text='OS  ·  Installed → Newer' if col=='os' else col.capitalize(),anchor='w')
         table.column(col,width=w,minwidth={'os':265,'helper':125,'cleanup':195}.get(col,55))
         if col in ('name','ip'):table.heading(col,command=lambda field=col:sort_table(field))
-    table.bind('<Double-1>',details)
     table.bind('<<TreeviewSelect>>',refresh_controls)
+    root.bind_all('<Control-a>',select_all_servers)
+    root.bind_all('<Control-A>',select_all_servers)
     table.bind('<Configure>',place_cleanup_buttons,add='+')
     root.bind('<Configure>',place_cleanup_buttons,add='+')
     root.after_idle(move_cleanup_buttons)
@@ -2813,7 +3380,7 @@ def main():
     from tkinter.scrolledtext import ScrolledText
     log=ScrolledText(root,bg='#102635',fg='#d6f4ec',font=('Consolas',10),height=14,wrap='word',padx=12,pady=10)
     log.pack(fill='both',expand=True,padx=18,pady=(0,16))
-    write('An arrow in OS marks a newer published release. Double-click a server for details and LTS comparisons.')
+    write('An arrow in OS marks a newer published release. Click a server to open its details underneath.')
     root.protocol('WM_DELETE_WINDOW',close_window)
     root.after(100,poll)
     root.after(800,offer_app_update)

@@ -35,7 +35,7 @@ It still needs two things that are already on a PC set up for this project: Pyth
 2. Double-click `UpdateDesk.pyw`. No command window opens.
 3. Next time, double-click `UpdateDesk.pyw` in that same folder.
 
-Rest the pointer on a button. A small note explains what that button does. The note stays beside that button when the window is on another screen.
+Rest the pointer on a button. A small note explains what that button does. The note stays beside that button.
 
 Appearance switches the window between black and white. The saved server list stays hidden until the update-key passphrase is accepted.
 
